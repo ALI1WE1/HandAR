@@ -13,8 +13,8 @@ import com.handart.ar.scene.CubeObject
  */
 class CubeRenderer(private val mesh: CubeMesh) {
 
-    /** Projection matrix (view is identity: the camera sits at the world origin). */
-    val projection = FloatArray(16)
+    /** Combined view-projection matrix of the current AR camera (world -> clip). */
+    val viewProjection = FloatArray(16)
 
     private var program = 0
     private var uMvp = -1
@@ -45,15 +45,16 @@ class CubeRenderer(private val mesh: CubeMesh) {
         uGlow = GLES30.glGetUniformLocation(program, "uGlow")
     }
 
-    fun setProjection(aspect: Float, fovYDeg: Float) {
-        Matrix.perspectiveM(projection, 0, fovYDeg, aspect, 0.05f, 80f)
+    /** Installs the ARCore camera matrices for this frame (column-major, OpenGL layout). */
+    fun setCamera(view: FloatArray, projection: FloatArray) {
+        Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
     }
 
     /** Standard opaque pass. Caller must have depth test + back-face culling enabled. */
     fun drawCube(c: CubeObject, timeSec: Float) {
         if (program == 0) return
         buildModel(c, 1f)
-        Matrix.multiplyMM(mvp, 0, projection, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
         c.quat.toMatrix3(normalMat)
 
         GLES30.glUseProgram(program)
@@ -77,7 +78,7 @@ class CubeRenderer(private val mesh: CubeMesh) {
     fun drawGlow(c: CubeObject, timeSec: Float, strength: Float) {
         if (program == 0 || strength <= 0.001f) return
         buildModel(c, 1.04f)
-        Matrix.multiplyMM(mvp, 0, projection, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
         c.quat.toMatrix3(normalMat)
 
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)

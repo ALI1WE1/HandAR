@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -23,10 +24,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.handart.ar.camera.CameraController
-import com.handart.ar.core.ViewMapper
+import com.handart.ar.arcore.ArCoreSession
+import com.handart.ar.core.WorldCamera
 import com.handart.ar.render.ArRenderer
 import com.handart.ar.render.CameraBackgroundRenderer
+import com.handart.ar.render.PlaneRenderer
 import com.handart.ar.scene.SceneController
 import com.handart.ar.tracking.HandTrackingEngine
 import com.handart.ar.ui.GlassButton
@@ -35,14 +37,16 @@ import com.handart.ar.ui.HudOverlayView
 import com.handart.ar.ui.PropertiesPanelView
 
 /**
- * Single-screen AR experience:
+ * Single-screen ARCore experience:
  *
- *   GLSurfaceView (camera + 3D scene + bloom)
+ *   GLSurfaceView (ARCore camera + planes + 3D scene + bloom)
  *     |- HudOverlayView (fingertip cursor, pinch/fist indicators, status chip)
- *     |- overlayContainer (glass buttons, properties panel, permission card)
+ *     |- overlayContainer (glass buttons, properties panel, message card)
  *
- * All simulation happens on the GL thread; UI callbacks are marshalled with
- * [GLSurfaceView.queueEvent] and [runOnUiThread].
+ * ARCore owns the camera and the phone's pose in the room. Hand tracking runs on ARCore's
+ * CPU camera image, and every cube lives in ARCore's world space, so it stays where it was
+ * placed when the phone moves. All simulation happens on the GL thread; UI callbacks are
+ * marshalled with [GLSurfaceView.queueEvent] and [runOnUiThread].
  */
 class MainActivity : ComponentActivity() {
 
@@ -53,32 +57,54 @@ class MainActivity : ComponentActivity() {
     private lateinit var panel: GlassPanelView
     private lateinit var propertiesPanel: PropertiesPanelView
     private lateinit var hideButton: GlassButton
-    private lateinit var permissionOverlay: FrameLayout
+    private lateinit var messageOverlay: FrameLayout
+    private lateinit var messageTitle: TextView
+    private lateinit var messageBody: TextView
+    private lateinit var messagePrimary: GlassButton
+    private lateinit var messageSecondary: GlassButton
 
-    private lateinit var mapper: ViewMapper
+    private lateinit var camera: WorldCamera
     private lateinit var scene: SceneController
     private lateinit var cameraBackground: CameraBackgroundRenderer
     private lateinit var renderer: ArRenderer
+    private lateinit var arCore: ArCoreSession
 
     private var engine: HandTrackingEngine? = null
-    private var camera: CameraController? = null
-    private var cameraStarted = false
+    private var engineState = HandTrackingEngine.STATE_LOADING
+    private var engineError: String? = null
+    private var arMessage: String? = null
+    private var arTracking = true
+    private var arPlaneCount = 0
+
+    private var permissionRequested = false
     private var uiHidden = false
     private var propertiesVisible = false
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startCameraAndTracking() else showPermissionOverlay()
+            if (granted) resumeAr() else showPermissionOverlay()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupWindow()
 
-        mapper = ViewMapper()
-        scene = SceneController(mapper)
-        cameraBackground = CameraBackgroundRenderer(this)
-        renderer = ArRenderer(mapper, scene, cameraBackground) { snapshot -> hudView.submit(snapshot) }
+        camera = WorldCamera()
+        scene = SceneController(camera)
+        cameraBackground = CameraBackgroundRenderer()
+        arCore = ArCoreSession(this)
+        renderer = ArRenderer(
+            camera, scene, cameraBackground, PlaneRenderer(),
+            sessionProvider = { arCore.session },
+            onHud = { snapshot -> hudView.submit(snapshot) }
+        )
+        renderer.onArStatus = { tracking, planeCount ->
+            runOnUiThread {
+                arTracking = tracking
+                arPlaneCount = planeCount
+                updateStatusText()
+            }
+        }
 
         buildUi()
 
@@ -89,11 +115,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { setUiHidden(!uiHidden) }
         }
 
-        if (hasCameraPermission()) {
-            startCameraAndTracking()
-        } else {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        // The permission request is launched from onResume (which always runs after onCreate).
     }
 
     // ===================================================================== window
@@ -121,26 +143,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        renderer.displayRotation = currentDisplayRotation()
         glView.onResume()
-        // The user may have granted the permission from the system settings screen.
-        if (!cameraStarted && hasCameraPermission()) startCameraAndTracking()
+        if (!hasCameraPermission()) {
+            if (!permissionRequested) {
+                permissionRequested = true
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+            return
+        }
+        resumeAr()
     }
 
     override fun onPause() {
         super.onPause()
-        // Destroying the GL context invalidates the camera SurfaceTexture; retire it and
-        // drop stale tracking data so the scene does not keep a "ghost" hand after resume.
+        // Stop ARCore before the GL context goes away, and drop stale tracking data so the
+        // scene does not keep a "ghost" hand after resume.
+        arCore.pause()
         glView.onPause()
-        cameraBackground.onGlPaused()
         engine?.latestFrame = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        camera?.stop()
-        cameraBackground.release()
+        arCore.close()
         engine?.close()
     }
+
+    private fun currentDisplayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.rotation
+        }
 
     // ======================================================================= UI
 
@@ -228,10 +264,10 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // ---- permission card
-        permissionOverlay = buildPermissionOverlay()
-        permissionOverlay.visibility = View.GONE
-        root.addView(permissionOverlay, FrameLayout.LayoutParams(MATCH, MATCH))
+        // ---- message / permission card
+        messageOverlay = buildMessageOverlay()
+        messageOverlay.visibility = View.GONE
+        root.addView(messageOverlay, FrameLayout.LayoutParams(MATCH, MATCH))
 
         setContentView(root)
 
@@ -257,7 +293,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { onClick() }
         }
 
-    private fun buildPermissionOverlay(): FrameLayout {
+    private fun buildMessageOverlay(): FrameLayout {
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(196, 4, 8, 18))
             isClickable = true
@@ -266,40 +302,25 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(22), dp(22), dp(20))
         }
-        val title = TextView(this).apply {
-            text = getString(R.string.permission_title)
+        messageTitle = TextView(this).apply {
             textSize = 17f
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
-        card.addView(title, LinearLayout.LayoutParams(MATCH, WRAP))
+        card.addView(messageTitle, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        val body = TextView(this).apply {
-            text = getString(R.string.permission_body)
+        messageBody = TextView(this).apply {
             textSize = 13f
             setTextColor(Color.argb(220, 255, 255, 255))
             setLineSpacing(0f, 1.2f)
         }
-        card.addView(body, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        card.addView(messageBody, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
 
-        val allow = GlassButton(this).apply {
-            label = getString(R.string.permission_grant)
-            accent = true
-            setOnClickListener { permissionLauncher.launch(Manifest.permission.CAMERA) }
-        }
-        card.addView(allow, LinearLayout.LayoutParams(MATCH, dp(46)).apply { topMargin = dp(18) })
+        messagePrimary = GlassButton(this).apply { accent = true }
+        card.addView(messagePrimary, LinearLayout.LayoutParams(MATCH, dp(46)).apply { topMargin = dp(18) })
 
-        val settings = GlassButton(this).apply {
-            label = getString(R.string.permission_settings)
-            setOnClickListener {
-                val intent = Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", packageName, null)
-                )
-                startActivity(intent)
-            }
-        }
-        card.addView(settings, LinearLayout.LayoutParams(MATCH, dp(46)).apply { topMargin = dp(8) })
+        messageSecondary = GlassButton(this)
+        card.addView(messageSecondary, LinearLayout.LayoutParams(MATCH, dp(46)).apply { topMargin = dp(8) })
 
         overlay.addView(
             card,
@@ -312,9 +333,50 @@ class MainActivity : ComponentActivity() {
         return overlay
     }
 
+    private fun showMessageOverlay(
+        title: String,
+        body: String,
+        primaryLabel: String,
+        onPrimary: () -> Unit,
+        secondaryLabel: String? = null,
+        onSecondary: (() -> Unit)? = null
+    ) {
+        messageTitle.text = title
+        messageBody.text = body
+        messagePrimary.label = primaryLabel
+        messagePrimary.setOnClickListener { onPrimary() }
+        if (secondaryLabel != null && onSecondary != null) {
+            messageSecondary.visibility = View.VISIBLE
+            messageSecondary.label = secondaryLabel
+            messageSecondary.setOnClickListener { onSecondary() }
+        } else {
+            messageSecondary.visibility = View.GONE
+        }
+        messageOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideMessageOverlay() {
+        messageOverlay.visibility = View.GONE
+    }
+
     private fun showPermissionOverlay() {
-        permissionOverlay.visibility = View.VISIBLE
-        hudView.statusText = "Camera permission is required"
+        showMessageOverlay(
+            title = getString(R.string.permission_title),
+            body = getString(R.string.permission_body),
+            primaryLabel = getString(R.string.permission_grant),
+            onPrimary = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+            secondaryLabel = getString(R.string.permission_settings),
+            onSecondary = { openAppSettings() }
+        )
+        updateStatusText()
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        startActivity(intent)
     }
 
     private fun setUiHidden(hidden: Boolean) {
@@ -348,41 +410,80 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ================================================================ camera + AI
+    // ================================================================ ARCore + AI
 
     private fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun startCameraAndTracking() {
-        if (cameraStarted) return
-        cameraStarted = true
-        permissionOverlay.visibility = View.GONE
-        hudView.statusText = "Loading hand tracking…"
+    /**
+     * Makes sure ARCore is installed and the session is resumed, then starts hand tracking.
+     * Called from onResume (also when returning from the ARCore install flow).
+     */
+    private fun resumeAr() {
+        if (!arCore.prepare()) {
+            val msg = arCore.status ?: "ARCore is not ready"
+            arMessage = msg
+            updateStatusText()
+            if (msg.startsWith("Installing")) {
+                // ARCore's install UI is in front; onResume will run again when the user returns.
+                hideMessageOverlay()
+            } else {
+                showMessageOverlay(
+                    title = getString(R.string.arcore_title),
+                    body = msg,
+                    primaryLabel = getString(R.string.arcore_retry),
+                    onPrimary = { resumeAr() },
+                    secondaryLabel = getString(R.string.permission_settings),
+                    onSecondary = { openAppSettings() }
+                )
+            }
+            return
+        }
+        if (!arCore.resume()) {
+            val msg = arCore.status ?: "Camera unavailable"
+            arMessage = msg
+            updateStatusText()
+            showMessageOverlay(
+                title = getString(R.string.arcore_title),
+                body = msg,
+                primaryLabel = getString(R.string.arcore_retry),
+                onPrimary = { resumeAr() },
+                secondaryLabel = getString(R.string.permission_settings),
+                onSecondary = { openAppSettings() }
+            )
+            return
+        }
+        arMessage = null
+        hideMessageOverlay()
+        startTrackingIfNeeded()
+        updateStatusText()
+    }
 
+    private fun startTrackingIfNeeded() {
+        if (engine != null) return
         val eng = HandTrackingEngine(this) { state, message ->
             runOnUiThread {
-                when (state) {
-                    HandTrackingEngine.STATE_READY -> hudView.statusText = ""
-                    HandTrackingEngine.STATE_ERROR -> hudView.statusText = "Hand tracking unavailable: $message"
-                    else -> hudView.statusText = "Loading hand tracking…"
-                }
+                engineState = state
+                engineError = if (state == HandTrackingEngine.STATE_ERROR) message else null
+                updateStatusText()
             }
         }
         engine = eng
         renderer.engine = eng
         eng.start()
+    }
 
-        val cam = CameraController(this, this) { imageProxy -> eng.submit(imageProxy) }
-        camera = cam
-        cam.start(
-            previewSurfaceProvider = cameraBackground.surfaceProvider,
-            onReady = {
-                if (!eng.isReady) hudView.statusText = "Loading hand tracking…"
-            },
-            onError = { msg ->
-                hudView.statusText = "Camera error: $msg"
-            }
-        )
+    private fun updateStatusText() {
+        val text = when {
+            !hasCameraPermission() -> "Camera permission is required"
+            arMessage != null -> arMessage!!
+            engineState == HandTrackingEngine.STATE_ERROR -> "Hand tracking unavailable: ${engineError ?: ""}"
+            engineState != HandTrackingEngine.STATE_READY -> "Loading hand tracking…"
+            !arTracking -> "Move your phone slowly so ARCore can track"
+            arPlaneCount == 0 -> "Scanning for surfaces — move your phone slowly"
+            else -> ""
+        }
+        hudView.statusText = text
     }
 
     companion object {

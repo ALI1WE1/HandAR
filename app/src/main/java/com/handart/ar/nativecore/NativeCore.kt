@@ -1,5 +1,7 @@
 package com.handart.ar.nativecore
 
+import java.nio.ByteBuffer
+
 /**
  * JNI bridge to `libhandar_native.so` (see `app/src/main/cpp`).
  *
@@ -7,7 +9,8 @@ package com.handart.ar.nativecore
  *
  *  - **physics** – one call advances every cube in the scene (gravity, bounce, drag, world
  *    bounds, quaternion integration, cube/cube collisions) on a packed float buffer;
- *  - **mesh** – builds the procedural superellipsoid "squircle" cube once at GL start-up.
+ *  - **mesh** – builds the procedural superellipsoid "squircle" cube once at GL start-up;
+ *  - **camera** – converts each ARCore YUV_420_888 frame to RGBA before MediaPipe sees it.
  *
  * The library is compiled by the NDK for every ABI in the APK. On a plain JVM (unit tests)
  * `System.loadLibrary` fails and [available] stays `false`; callers then use the Kotlin
@@ -53,6 +56,31 @@ object NativeCore {
         vertices: FloatArray,
         indices: ShortArray
     ): Int
+
+    /**
+     * Converts one YUV_420_888 camera image (direct plane buffers) to RGBA8888.
+     * Each plane buffer is passed with the offset of its first sample ([yOffset], [uOffset],
+     * [vOffset]); pixel strides are 1 for planar and 2 for interleaved chroma; [outBuffer]
+     * is a direct buffer of at least [height] * [outRowStride] bytes.
+     */
+    external fun nativeYuvToRgba(
+        yBuffer: ByteBuffer,
+        yOffset: Int,
+        yRowStride: Int,
+        yPixelStride: Int,
+        uBuffer: ByteBuffer,
+        uOffset: Int,
+        uRowStride: Int,
+        uPixelStride: Int,
+        vBuffer: ByteBuffer,
+        vOffset: Int,
+        vRowStride: Int,
+        vPixelStride: Int,
+        width: Int,
+        height: Int,
+        outBuffer: ByteBuffer,
+        outRowStride: Int
+    )
 
     /** Floats per cube in the physics state buffer (`kCubeStride` in C++). */
     const val PHYSICS_STRIDE = 16

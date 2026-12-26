@@ -1,13 +1,16 @@
 # HandAR — Hand-Controlled Mixed Reality (AR)
 
-تطبيق **واقع معزز تفاعلي** لنظام Android يحاكي تجربة *Apple Vision Pro*: الكاميرا الخلفية تملأ الشاشة،
-وتتبّع اليد يعمل بالذكاء الاصطناعي في الزمن الحقيقي (MediaPipe Hand Landmarker)، والمجسّمات ثلاثية
-الأبعاد تُرسم فوق صورة الكاميرا بمحرّك OpenGL ES 3.0 مع إضاءة وظلال وتوهّج (Bloom)، وواجهة زجاجية
-شفافة (Glassmorphism). كل التحكم يتم بالإيماءات — يمكنك إخفاء الواجهة والاستمرار بالإيماءات فقط.
+تطبيق **واقع معزز حقيقي** لنظام Android مبني على **ARCore**: الكاميرا الخلفية تملأ الشاشة، والمكعبات
+تُثبَّت في **فضاء العالم** (تبقى في مكانها في الغرفة عندما تحرّك الهاتف)، وARCore يكتشف الأسطح الحقيقية
+(أرضية/طاولة/جدار) فيعرضها كأسطح شبه شفافة ويسمح بوضع المكعب عليها. تتبّع اليد يعمل بالذكاء الاصطناعي
+(MediaPipe Hand Landmarker) على صورة ARCore، والمجسّمات تُرسم بمحرّك OpenGL ES 3.0 مع إضاءة وتوهّج
+(Bloom)، وواجهة زجاجية شفافة (Glassmorphism). كل التحكم يتم بالإيماءات — يمكنك إخفاء الواجهة والاستمرار
+بالإيماءات فقط.
 
-> **المشروع كامل وقابل للتشغيل**: كاميرا حقيقية + تتبّع يد حقيقي + فيزياء + مؤثرات بصرية + اختبارات وحدة،
-> وليس نموذجاً ثابتاً. نواة الفيزياء وتوليد المجسّم مكتوبة بـ **C++ عبر Android NDK** (`libhandar_native.so`)،
-> مع بديل Kotlin مطابق تماماً. ملفّات APK المبنية مرفقة بصفحة **Releases** في المستودع (ونسخ محلية في `dist/`).
+> **المشروع كامل وقابل للتشغيل**: ARCore (جلسة + تتبّع حركة + كشف أسطح + Hit Test) + تتبّع يد حقيقي +
+> فيزياء في فضاء العالم + مؤثرات بصرية + اختبارات وحدة. نواة الفيزياء وتوليد المجسّم وتحويل صورة الكاميرا
+> YUV→RGBA مكتوبة بـ **C++ عبر Android NDK** (`libhandar_native.so`)، مع بديل Kotlin مطابق تماماً.
+> ملفّات APK المبنية مرفقة بصفحة **Releases** في المستودع (ونسخ محلية في `dist/`).
 
 ---
 
@@ -16,15 +19,15 @@
 | العنصر | التقنية |
 |---|---|
 | اللغة | **Kotlin** (Gradle Kotlin DSL) |
-| الكاميرا | **CameraX** 1.4.2 (`Preview` + `ImageAnalysis`) |
-| تتبّع اليد | **MediaPipe Tasks Vision** 0.10.21 — `HandLandmarker` (21 نقطة × يدين، `LIVE_STREAM`) |
-| الرسوم ثلاثية الأبعاد | **OpenGL ES 3.0** عبر `GLSurfaceView` (مشروع GLSL 300 es) |
-| الفيزياء | نواة **C++17** أصلية (`libhandar_native.so`) عبر JNI: جاذبية، ارتداد، تصادمات كروية، احتكاك، دوران بالكواتيرنيون — مع بديل Kotlin مطابق |
-| النواة الأصلية | **Android NDK** r27 + CMake 3.22.1 — توليد شبكة المكعب + خطوة الفيزياء لكل المكعبات بنداء JNI واحد |
-| المؤثرات | Superellipsoid cubes، إضاءة نصف كروية + 3 مصادر، Fresnel rim، ظلال تلامس ناعمة، **Bloom** بنصف الدقة |
+| الكاميرا + التتبّع | **ARCore** 1.45.0 (`Session` + `Frame`): تتبّع حركة، كشف أسطح أفقي/عمودي، Hit Test، معايرة الكاميرا، وخلفية OES texture |
+| تتبّع اليد | **MediaPipe Tasks Vision** 0.10.21 — `HandLandmarker` (21 نقطة × يدين، `LIVE_STREAM`) على صورة ARCore (CPU image) |
+| الرسوم ثلاثية الأبعاد | **OpenGL ES 3.0** عبر `GLSurfaceView` (مشروع GLSL 300 es) بمصفوفات عرض/إسقاط ARCore |
+| الفيزياء | نواة **C++17** أصلية (`libhandar_native.so`) عبر JNI: تصادمات كروية، تخميد، دوران بالكواتيرنيون — بلا جاذبية في فضاء العالم — مع بديل Kotlin مطابق |
+| النواة الأصلية | **Android NDK** r27 + CMake 3.22.1 — شبكة المكعب + خطوة الفيزياء + تحويل YUV→RGBA بنداء JNI واحد |
+| المؤثرات | Superellipsoid cubes، إضاءة نصف كروية + 3 مصادر، Fresnel rim، **Bloom** بنصف الدقة، وأسطح ARCore شبه شفافة |
 | الواجهة | Glassmorphism مرسوم بالكانفاس (أزرار، لوحة خصائص، HUD للمؤشر) |
-| الحد الأدنى | Android 8.0 (API 26) + OpenGL ES 3.0 + كاميرا خلفية |
-| الاتصال | يعمل **أوفلاين بالكامل** (تمت إزالة أذونات الشبكة التي تضيفها المكتبة) |
+| الحد الأدنى | Android 8.0 (API 26) + OpenGL ES 3.0 + كاميرا خلفية + **ARCore** (مثبّت أو يُثبَّت تلقائياً) |
+| الاتصال | يعمل **أوفلاين بالكامل** (تمت إزالة أذونات الشبكة التي تضيفها MediaPipe) |
 
 ---
 
@@ -32,8 +35,8 @@
 
 | الإيماءة | النتيجة |
 |---|---|
-| **قرصة ثم فتح** (إبهام + سبابة) في فراغ | إنشاء مكعب ثلاثي الأبعاد أمام اليد مع Spawn Animation (تكبير مع ارتداد + دوران) |
-| **قرصة على مكعب + تحريك اليد** | إمساك المكعب وتحريكه على مستوى الكاميرا (اتجاه + عمق) |
+| **قرصة ثم فتح** (إبهام + سبابة) في فراغ | وضع مكعب ثلاثي الأبعاد تحت المؤشر: **فوق السطح الحقيقي** إن كان ARCore قد اكتشفه، وإلا على عمق `SPAWN_DEPTH` أمام الكاميرا — مع Spawn Animation |
+| **قرصة على مكعب + تحريك اليد** | إمساك المكعب وتحريكه في **فضاء العالم** على مستوى يواجه الكاميرا (اتجاه + عمق) |
 | **تدوير اليد أثناء الإمساك** | تدوير المكعب حول محاوره الثلاثة (يُحسب من إطار راحة اليد ثلاثي الأبعاد) |
 | **دفع اليد للأمام** (نحو الكاميرا) | دفع المكعب بعيداً عن الكاميرا (يزداد العمق) — والعكس عند السحب للخلف |
 | **قرصة بكلتا اليدين** على المكعب | إبعاد اليدين = تكبير، تقريبهما = تصغير (مع تحريك بالنقطة الوسطى) |
@@ -46,7 +49,9 @@
 - قرّب الإبهام والسبابة حتى يتحول لون المؤشر إلى السماوي ويمتلئ القرص الداخلي (مؤشر Pinch).
 - القرصة تبدأ عند `نسبة المسافة < 0.42` وتنتهي عند `> 0.62` (Hysteresis) مع تثبيت على مدى إطارين لمنع الاهتزاز.
 - الإمساك بمكعب لا ينشئ مكعباً جديداً عند فتح الأصابع؛ الإنشاء يحدث فقط عند القرصة في الفراغ.
-- المكعبات تسقط وتستقر على أرضية غير مرئية (يظهر ظلّها فقط)، وتتصادم مع بعضها.
+- المكعبات **مثبّتة في المكان**: حرّك الهاتف يميناً/يساراً أو أدره وستراها تبقى في مكانها في الغرفة.
+- إن لم يظهر أي سطح بعد، حرّك الهاتف ببطء لتمسح الأرضية/الطاولة حتى تظهر الحدود السماوية، ثم انقر باليد.
+- المكعبات لا تسقط: بعد الإفلات تبقى في مكانها (تخميد قوي يوقف أي اندفاع خلال ثانية).
 - إذا أردت إعادة تشغيل التحكم بالإيماءات فقط: اضغط **Hide UI** أو استخدم إيماءة الكفّين المفتوحتين.
 
 ---
@@ -58,8 +63,10 @@
 - **Android Studio** (Ladybug 2024.2 أو أحدث) مع JDK 17 (مضمّن مع الاستوديو).
   الاستوديو يقترح تلقائياً تثبيت **NDK 27.0.12077973** و**CMake 3.22.1** عند أول Sync (يُثبَّتان من
   SDK Manager ← SDK Tools ← NDK (Side by side) / CMake).
-- هاتف Android حقيقي **API 26+** يدعم OpenGL ES 3.0 وكاميرا خلفية.
-  (المحاكي غير مُوصى به: MediaPipe لا يوفّر مكتبة `x86_64`، وتتبّع اليد يحتاج كاميرا حقيقية.)
+- هاتف Android حقيقي **API 26+** يدعم OpenGL ES 3.0 وكاميرا خلفية **وARCore** (معلن في
+  `uses-feature android.hardware.camera.ar`). إن لم يكن ARCore مثبّتاً يقترح التطبيق تثبيته من Play Store
+  عبر `ArCoreApk.requestInstall` تلقائياً عند أول تشغيل.
+  (المحاكي غير مُوصى به: لا تتبّع حركة ولا كاميرا حقيقية ولا مكتبة MediaPipe x86_64.)
 - أو سطر الأوامر: JDK 17+ و Android SDK (Platform 34 + Build-Tools 34.0.0 + NDK 27.0.12077973 + CMake 3.22.1):
   ```bash
   sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
@@ -82,7 +89,7 @@ cd HandAR
 
 ./gradlew assembleDebug          # بناء APK (يشمل ترجمة C++ بالـ NDK)
 ./gradlew installDebug           # تثبيت على الجهاز المتصل
-./gradlew testDebugUnitTest      # تشغيل اختبارات الوحدة (19 اختباراً)
+./gradlew testDebugUnitTest      # تشغيل اختبارات الوحدة (26 اختباراً)
 ./gradlew lintDebug              # فحص Lint
 
 # اختبار النواة الأصلية على الحاسوب (بدون NDK، بمترجم g++/clang++):
@@ -90,10 +97,10 @@ app/src/main/cpp/tests/run_host_test.sh
 ```
 
 - ناتج البناء: `app/build/outputs/apk/debug/app-debug.apk` (و`app-release.apk` لنسخة release)
-- نسخ جاهزة للتثبيت المباشر: `dist/HandAR-1.0.0.apk` (release موقّعة) و`dist/HandAR-debug.apk` —
+- نسخ جاهزة للتثبيت المباشر: `dist/HandAR-2.0.0.apk` (release موقّعة) و`dist/HandAR-debug.apk` —
   وهي نفسها المرفقة في صفحة **Releases** على GitHub
   ```bash
-  adb install -r dist/HandAR-1.0.0.apk
+  adb install -r dist/HandAR-2.0.0.apk
   ```
 
 ### توقيع نسخة release
@@ -115,7 +122,7 @@ keytool -genkeypair -keystore signing/handar-release.jks -alias handar \
 HandAR/
 ├── settings.gradle.kts / build.gradle.kts / gradle.properties
 ├── gradlew / gradlew.bat / gradle/wrapper/        # Gradle Wrapper 8.9
-├── dist/HandAR-1.0.0.apk / HandAR-debug.apk       # APK جاهز (release / debug)
+├── dist/HandAR-2.0.0.apk / HandAR-debug.apk       # APK جاهز (release / debug)
 ├── README.md
 └── app/
     ├── build.gradle.kts                           # externalNativeBuild (CMake) + ndkVersion
@@ -130,32 +137,37 @@ HandAR/
         │   │   ├── handar_math.h                  # Vec3 / Quat مساعدة
         │   │   ├── handar_mesh.h / .cpp           # توليد شبكة Superellipsoid
         │   │   ├── handar_physics.h / .cpp        # خطوة الفيزياء (16 float لكل مكعب)
-        │   │   ├── jni_bridge.cpp                 # واجهة JNI (نداءان فقط)
+        │   │   ├── handar_yuv.h / .cpp            # تحويل YUV420→RGBA (كاميرا ARCore)
+        │   │   ├── jni_bridge.cpp                 # واجهة JNI (ثلاث دوال فقط)
         │   │   └── tests/
         │   │       ├── host_test.cpp              # مقارنة النواة مع القيم الذهبية
         │   │       └── run_host_test.sh           # g++ -O2 → تشغيل الاختبار
         │   └── java/com/handart/ar/
-        │       ├── MainActivity.kt                # تجميع الواجهة + دورة حياة الكاميرا
+        │       ├── MainActivity.kt                # تجميع الواجهة + دورة حياة ARCore
+        │       ├── arcore/
+        │       │   └── ArCoreSession.kt           # جلسة ARCore + تثبيت ARCore + الضبط
         │       ├── core/
         │       │   ├── AppConfig.kt               # كل قيم الضبط في مكان واحد
         │       │   ├── Vec3.kt / Quat.kt          # رياضيات ثلاثية الأبعاد
-        │       │   └── ViewMapper.kt              # صورة ↔ شاشة ↔ عالم
+        │       │   ├── WorldCamera.kt             # كاميرا العالم: view/projection + أشعة الشاشة
+        │       │   ├── HandScreenMapper.kt        # تحويل نقاط الصورة إلى الشاشة (من ARCore)
+        │       │   └── YuvConverter.kt            # تحويل YUV→RGBA (بديل Kotlin)
         │       ├── nativecore/NativeCore.kt       # جسر JNI (loadLibrary + external funs)
-        │       ├── camera/CameraController.kt     # CameraX (Preview + Analysis)
         │       ├── tracking/
         │       │   ├── HandLandmark.kt            # فهارس النقاط الـ21
         │       │   ├── HandFrame.kt               # لقطة نتائج ثابتة (immutable)
+        │       │   ├── CameraFrameConverter.kt    # صورة ARCore (YUV) → MediaPipe Image
         │       │   └── HandTrackingEngine.kt      # MediaPipe HandLandmarker
         │       ├── scene/
         │       │   ├── CubeObject.kt              # حالة كل مكعب
         │       │   ├── PhysicsSolver.kt           # مسار أصلي (JNI) + بديل Kotlin مرجعي
         │       │   └── SceneController.kt         # الإيماءات + HUD
         │       ├── render/
-        │       │   ├── ArRenderer.kt              # حلقة الرسم + الإدارة التكيفية للأداء
-        │       │   ├── CameraBackgroundRenderer.kt# خلفية الكاميرا (OES texture)
+        │       │   ├── ArRenderer.kt              # حلقة الرسم: ARCore + مشهد + إدارة تكيفية للأداء
+        │       │   ├── CameraBackgroundRenderer.kt# خلفية ARCore (OES texture + UV)
+        │       │   ├── PlaneRenderer.kt           # الأسطح المكتشفة (شبكة شبه شفافة)
         │       │   ├── CubeMesh.kt                # شبكة المكعب (أصلي، وبديل Kotlin)
         │       │   ├── CubeRenderer.kt            # برنامج الإضاءة + وضع Emissive
-        │       │   ├── ShadowRenderer.kt          # ظلال التلامس
         │       │   ├── GlowRenderer.kt            # Bloom (FBO + Gaussian)
         │       │   └── GlUtil.kt
         │       └── ui/
@@ -167,9 +179,10 @@ HandAR/
         │           └── HudSnapshot.kt             # نموذج حالة الـ HUD
         └── test/
             ├── java/com/handart/ar/
-            │   ├── SceneControllerTest.kt         # محاكاة إيماءات كاملة (10 اختبارات)
-            │   ├── MathTest.kt                    # إسقاط/كواتيرنيون/تكامل (7 اختبارات)
-            │   └── NativeParityTest.kt            # تطابق البديل Kotlin مع القيم الذهبية (2)
+            │   ├── SceneControllerTest.kt         # محاكاة إيماءات + كاميرا AR متحركة (14 اختباراً)
+            │   ├── MathTest.kt                    # إسقاط/كواتيرنيون/تكامل (9 اختبارات)
+            │   ├── NativeParityTest.kt            # تطابق البديل Kotlin مع القيم الذهبية (2)
+            │   └── YuvConverterTest.kt            # تطابق تحويل YUV→RGBA مع المتجه المرجعي (1)
             └── resources/
                 ├── physics_golden.txt             # 8 مكعبات × 240 خطوة × 5 نقاط تحقق
                 └── mesh_golden.txt                # 1881 رأساً + 10752 مثلثاً
@@ -184,51 +197,63 @@ HandAR/
 │  GLSurfaceView  ·  HudOverlayView  ·  GlassPanelView  ·  PropertiesPanelView      │
 └───────────────┬──────────────────────────────────────────────────────────────────┘
                 │
-  CameraX       │   Preview (OES)                          ImageAnalysis (RGBA 640×480, 4:3)
-  ──────────────┼───────────────────────────┐                     │  (analysis thread)
-                ▼                           ▼                     ▼
-  CameraBackgroundRenderer            (GL thread)        HandTrackingEngine
-  quad بملء الشاشة + Center-crop                         MediaPipe LIVE_STREAM (GPU→CPU fallback)
-                │                                              │  HandFrame (volatile)
-                │                                              ▼
-                │                              SceneController.update(dt, frame)
-                │                              ├─ HandRuntime: Pinch/Fist/Open، عمق، اتجاه ثلاثي الأبعاد
-                │                              ├─ آلة حالات: Grab / Two-hand / Delete / HUD pose
-                │                              ├─ PhysicsSolver.step ──JNI──► libhandar_native.so (C++17)
-                │                              └─ HudSnapshot (30 Hz)
-                ▼                                              │
-        ArRenderer.onDrawFrame ◄───────────────────────────────┘
-        ├─ 1) CameraBackgroundRenderer.draw   (خلفية + مسح العمق)
-        ├─ 2) ShadowRenderer                  (ظلال ناعمة)
+  ARCore Session│  (Camera2 + Motion Tracking + Plane Detection + Hit Test)
+  ──────────────┼────────────────────────────────────────────┐
+                ▼                                            ▼
+        ArRenderer.onDrawFrame                     frame.acquireCameraImage()
+        ├─ session.update() → Frame                (CPU image YUV_420_888)
+        ├─ frame.camera → WorldCamera                       │  (GL thread, throttled 24/15 fps)
+        │    view / projection / pose                       ▼
+        ├─ frame.transformCoordinates2d             CameraFrameConverter
+        │    → HandScreenMapper                     (native YUV→RGBA، ثم MediaPipe Image)
+        │    (IMAGE_NORMALIZED → VIEW_NORMALIZED)           │
+        ├─ frame.hitTest(u,v) → SceneController.hitTest     ▼
+        │                                           HandTrackingEngine (MediaPipe)
+        │                                           LIVE_STREAM (GPU→CPU fallback)
+        │                                                    │  HandFrame (volatile)
+        │                                                    ▼
+        ├─ SceneController.update(dt, frame) ◄───────────────┘
+        │   ├─ HandRuntime: Pinch/Fist/Open، عمق، اتجاه ثلاثي الأبعاد
+        │   ├─ آلة حالات: Grab / Two-hand / Delete / HUD pose
+        │   ├─ PhysicsSolver.step ──JNI──► libhandar_native.so (C++17)
+        │   └─ HudSnapshot (30 Hz)
+        ▼
+        ├─ 1) CameraBackgroundRenderer.draw   (OES + UV من ARCore)
+        ├─ 2) PlaneRenderer.draw              (الأسطح المكتشفة شبه الشفافة)
         ├─ 3) CubeRenderer.drawCube           (إضاءة + Fresnel + تحديد)
         └─ 4) GlowRenderer                    (Bloom لنصف الدقة + دمج جمعي)
 ```
 
 **الخيوط (Threads)**
 
-- **UI thread**: الواجهة الزجاجية والأذونات؛ تُرسل أوامرها للمشهد عبر `glView.queueEvent { … }`.
-- **Analysis thread**: `ImageAnalysis` → `HandTrackingEngine.submit()` (تحويل الصورة، تدويرها، وتقييد المعدل).
-- **MediaPipe threads**: الاستدلال غير المتزامن `detectAsync` ثم استدعاء `ResultListener` الذي ينشر `HandFrame`.
-- **GL thread**: كل شيء آخر — الإيماءات والفيزياء والرسم — في حلقة واحدة متسقة زمنياً. لا يوجد أي انتظار
-  للكاميرا أو للاستدلال داخل حلقة الرسم.
+- **UI thread**: الواجهة الزجاجية والأذونات؛ تُرسل أوامرها للمشهد عبر `glView.queueEvent { … }`،
+  وتدير دورة حياة `ArCoreSession` (`prepare` / `resume` / `pause` / `close`).
+- **GL thread**: `session.update()`، ثم كل شيء آخر — الإيماءات والفيزياء والرسم — في حلقة واحدة متسقة
+  زمنياً. يطلب صورة الكاميرا CPU بصورة غير معرقلة (`acquireCameraImage`) ويسلّمها للمتتبّع دون انتظار
+  نتيجة الاستدلال.
+- **MediaPipe threads**: التحويل YUV→RGBA والاستدلال غير المتزامن `detectAsync`، ثم `ResultListener`
+  الذي ينشر `HandFrame`.
+- **ARCore threads**: تتبّع الحركة وكشف الأسطح يعملان داخلياً في ARCore؛ الكاميرا مملوكة له بالكامل
+  (لا توجد CameraX).
 
-**لماذا نرسم الكاميرا داخل GL؟** لأن ذلك يجعل الكاميرا والمجسّمات في نفس المخزن اللوني، فيمكن دمج
-الـ Bloom بشكل صحيح فوق صورة الكاميرا، وتبقى عناصر Android العادية (الأزرار الزجاجية) فوق `GLSurfaceView`
-دون أي مشاكل ترتيب طبقات.
+**لماذا نرسم الكاميرا داخل GL؟** لأن ARCore يعطي الكاميرا كنسيج خارجي (OES texture) يُرسم داخل حلقة GL،
+فتصبح الكاميرا والمجسّمات في نفس المخزن اللوني، ويمكن دمج الـ Bloom بشكل صحيح فوق صورة الكاميرا، وتبقى
+عناصر Android العادية (الأزرار الزجاجية) فوق `GLSurfaceView` دون أي مشاكل ترتيب طبقات.
 
 ---
 
 ### 4.1 النواة الأصلية (Android NDK / C++17)
 
-المسار الحسابي الساخن — الفيزياء وتوليد شبكة المكعب — مكتوب بـ C++ ويُترجم إلى `libhandar_native.so`
-عبر CMake (NDK r27). يبقى كل ما يعتمد على Android أو على الآلة الحالية (الكاميرا، MediaPipe، الإيماءات،
-الواجهة، OpenGL) في Kotlin.
+المسار الحسابي الساخن — الفيزياء، توليد شبكة المكعب، وتحويل صورة الكاميرا YUV→RGBA — مكتوب بـ C++
+ويُترجم إلى `libhandar_native.so` عبر CMake (NDK r27). يبقى كل ما يعتمد على Android أو على الآلة الحالية
+(ARCore، MediaPipe، الإيماءات، الواجهة، OpenGL) في Kotlin.
 
 | الملف | الدور |
 |---|---|
-| `cpp/handar_physics.cpp` | خطوة الفيزياء لكل المكعبات: جاذبية، ارتداد أرضي، احتكاك، حدود العالم، تكامل الكواتيرنيون، تصادمات كروية مع تصحيح موضعي ونبضات |
+| `cpp/handar_physics.cpp` | خطوة الفيزياء لكل المكعبات: تصادمات كروية مع تصحيح موضعي ونبضات، تخميد خطي/زاوي، حدود عالم، تكامل الكواتيرنيون (الجاذبية والأرضية مُعطَّلتان في وضع AR) |
 | `cpp/handar_mesh.cpp` | توليد Superellipsoid (32×56 قطاعاً = 1881 رأساً، 10752 مثلثاً) بمواضع + نواظم + إحداثيات نسيج |
-| `cpp/jni_bridge.cpp` | واجهتان فقط: `nativePhysicsStep` و`nativeFillCubeMesh` |
+| `cpp/handar_yuv.cpp` | تحويل إطار `YUV_420_888` (BT.601 محدود المدى) إلى `RGBA8888` بالصيغة الصحيحة (clamping، ودعم `pixelStride` 1 أو 2) |
+| `cpp/jni_bridge.cpp` | ثلاث دوال فقط: `nativePhysicsStep` و`nativeFillCubeMesh` و`nativeYuvToRgba` |
 | `cpp/handar_math.h` | `Vec3`/`Quat` مساعدة (inline، بلا تخصيص ذاكرة) |
 | `nativecore/NativeCore.kt` | `System.loadLibrary("handar_native")` + الدوال `external` + الثوابت المشتركة |
 
@@ -240,9 +265,10 @@ px py pz | vx vy vz | wx wy wz | qx qy qz qw | half radius | flags
 
 `PhysicsSolver.pack()` يملأ المخزن (استدعاء JNI واحد لكل إطار، بلا تخصيص ذاكرة جديدة)،
 و`unpack()` يعيد الكتابة إلى كائنات `CubeObject`. قيمة `flags` تحمل الحالة: `1` = ممسوك بيد
-(لا يُكامل لكنه يصطدم كجسم ثابت)، `2` = يموت أو ما زال يظهر (يُستثنى كلياً). معاملات الضبط
-(الجاذبية، الارتداد، التخميد…) تُمرَّر من `AppConfig` في مصفوفة من 10 قيم، فيبقى `AppConfig`
-المصدر الوحيد للحقيقة.
+(لا يُكامل لكنه يصطدم كجسم ثابت)، `2` = يموت أو ما زال يظهر (يُستثنى كلياً)، ويُمرَّر فهرس المكعب
+الممسوك أيضاً كوسيط منفصل. معاملات الضبط (الجاذبية، الارتداد، التخميد…) تُمرَّر من `AppConfig` في
+مصفوفة من 10 قيم، فيبقى `AppConfig` المصدر الوحيد للحقيقة. التطبيق يستخدم `PhysicsSolver.forAr()`
+الذي يقرأ قيم `AR_*` (بلا جاذبية، تخميد قوي) بينما تبقى القيم القديمة للاختبارات والمرجع.
 
 **البديل Kotlin والتحقق من التطابق.** على JVM العادي (اختبارات الوحدة) لا يوجد `.so`، لذلك
 `NativeCore.available == false` ويعمل البديل Kotlin (`PhysicsSolver.stepKotlin` و`CubeMesh.fillKotlin`)
@@ -254,16 +280,18 @@ px py pz | vx vy vz | wx wy wz | qx qy qz qw | half radius | flags
 3. `cpp/tests/host_test.cpp` يُترجم نفس ملفات C++ بمترجم الحاسوب (`g++ -O2`) ويقارنها بالقيم الذهبية:
    النتيجة الحالية **أقصى فرق = 0** على 240 خطوة (تطابق بتّي)، والشبكة مطابقة تماماً.
 4. `NativeParityTest` (JUnit) يقارن البديل Kotlin بنفس الملفات، فيُثبَّت الطرفان على مرجع واحد.
+5. `YuvConverterTest` و`host_test` يتحققان من نفس متجه YUV المرجعي (8 بكسلات) في C++ وKotlin.
 
 ```bash
 # على الحاسوب، بدون NDK:
 app/src/main/cpp/tests/run_host_test.sh
 #   physics: 240 steps, 8 cubes, 5 checkpoints, max |native-expected| = 0
 #   mesh: 1881 vertices, 10752 indices, checksum 911427343 ...
+#   yuv: 8 pixels match the reference vector
 #   all native checks passed
 ```
 
-**حجم التكلفة:** كل نسخة من `libhandar_native.so` بين 7 و12 كيلوبايت لكل معمارية (أربع معماريات
+**حجم التكلفة:** كل نسخة من `libhandar_native.so` بين 8 و14 كيلوبايت لكل معمارية (أربع معماريات
 في الـ APK)، والترجمة تتم تلقائياً ضمن `./gradlew assembleDebug` عبر
 `externalNativeBuild { cmake { … } }` في `app/build.gradle.kts`.
 
@@ -276,25 +304,38 @@ app/src/main/cpp/tests/run_host_test.sh
 
 ### 5.1 من الصورة إلى الشاشة
 
-معاينة الكاميرا تُعرض بأسلوب **Center-crop (cover)** لملء الشاشة، لذا تُطبَّق نفس نسبة الاقتصاص على
-إحداثيات النقاط من MediaPipe:
+صورة الكاميرا تأتي من ARCore بدقة العرض (display geometry)، وليست ثابتة النسبة. ARCore يوفّر التحويل
+الدقيق بين إحداثيات الصورة وإحداثيات العرض عبر `Frame.transformCoordinates2d`، فنأخذ ثلاث نقاط مسبار
+`(0,0) (1,0) (0,1)` من `IMAGE_NORMALIZED` إلى `VIEW_NORMALIZED` ونستنتج منها تحويلاً تآلفياً (affine)
+يُطبَّق على كل نقطة من نقاط MediaPipe:
 
 ```
-fx = min(1, screenAspect / contentAspect)      fy = min(1, contentAspect / screenAspect)
-screenU = 0.5 + (imageU - 0.5) / fx            screenV = 0.5 + (imageV - 0.5) / fy
+u = a0 + a1·x + a2·y        v = b0 + b1·x + b2·y
 ```
 
-`contentAspect` يُستنتج تلقائياً من مصفوفة تحويل `SurfaceTexture` (هل تدوّر الكاميرا المخزن 90° أم لا).
-المعاينة والتحليل كلاهما بنسبة **4:3** لضمان تطابق مجال الرؤية، وبالتالي يبقى مؤشر السبابة ملتصقاً بالإصبع.
+نفس التحويل يُستخدم في رسم خلفية ARCore، لذا يبقى المؤشر ملتصقاً بالإصبع مهما كان الاقتصاص (Center-crop)
+أو نسبة الشاشة. أما زاوية دوران صورة MediaPipe فتُستنتج من مكان سقوط الركن العلوي الأيسر للصورة الخام في
+العرض (`0°/90°/180°/270°`)، ويُعكَس الدوران قبل تطبيق الـ affine (`HandScreenMapper`).
 
 ### 5.2 من الشاشة إلى العالم
 
-كاميرا افتراضية بزاوية رأسية `FOV_Y = 62°` في نقطة الأصل تنظر نحو `-Z`:
+`WorldCamera` هو جسر المشهد إلى ARCore: في كل إطار تُحمَّل فيه مصفوفة `view` (world→camera) ومصفوفة
+`projection` (camera→clip) من `frame.camera` (بمدى `AR_NEAR=0.05m` و`AR_FAR=60m`)، ثم تُحسب منهما
+موضع الكاميرا واتجاهاتها (`right/up/forward/orientation`) و`viewProjection`. وحدة العالم هي **المتر**،
+و`+Y` إلى الأعلى، والكاميرا تنظر نحو `-Z` المحلي — نفس اصطلاح ARCore.
 
-```
-halfH = depth · tan(FOV/2)        halfW = halfH · screenAspect
-x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = −depth
-```
+| العملية | الدالة |
+|---|---|
+| نقطة على مسافة `d` من الكاميرا تحت البكسل | `rayPoint(u, v, d)` |
+| شعاع كامل (أصل + اتجاه مُعيَّر) | `screenToRay(u, v)` |
+| تقاطع الشعاع مع مستوى يواجه الكاميرا | `rayPlaneHit(u, v, planePoint, planeNormal)` |
+| إسقاط نقطة عالم إلى الشاشة | `project(p)` |
+| بعد المكعب عن الكاميرا على المحور الأمامي | `forwardDistance(p)` |
+
+**الاختيار (Pick)** يتم بإسقاط مركز المكعب على الشاشة عبر `viewProjection` وقياس المسافة المعيارية عن
+المؤشر (`normalizedRadius`)، لا بمستوى ثابت في فضاء الكاميرا. و**الوضع على سطح حقيقي** يتم بـ
+`Frame.hitTest(x, y)`: يُقبل أول تصادم مع `Plane` متتبَّع و`isPoseInPolygon` صحيح، ثم يُرفع المكعب نصف
+حجمه على امتداد نواظم السطح.
 
 ### 5.3 قراءة اليد (HandRuntime)
 
@@ -313,25 +354,31 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
 ### 5.4 آلة الحالات
 
 - **IDLE**: كل يد تقرص → إن وُجد مكعب قريب تُبدأ عملية إمساك (أو إمساك بيدين)، وإلا تُسلّح اليد لإنشاء مكعب
-  (`createArmed`). عند فتح الأصابع ينشأ المكعب في نقطة القرصة على عمق `SPAWN_DEPTH = 1.15`.
-- **GRAB_ONE**: الهدف = تقاطع شعاع المؤشر مع مستوى عمق المكعب + إزاحة الإمساك، مع إزاحة عمق إضافية:
-  `depthDelta = (handDepth − startHandDepth) · 2.6` → دفع اليد نحو الكاميرا يزيد المسافة (المكعب يبتعد).
-  الدوران = `qRel · startCubeQuat` حيث `qRel` فرق اتجاه اليد (مع تحويل من إطار الصورة y-down إلى إطار العالم
-  y-up: `(x,y,z,w) → (−x, y, −z, w)`). السرعة الزاوية تُقدَّر من مشتقة `qRel`.
-  عند الإفلات تُنقل السرعة الخطية والزاوية إلى الجسم (مع دفعة إضافية للدفع الأمامي).
+  (`createArmed`). عند فتح الأصابع ينشأ المكعب تحت المؤشر: **فوق السطح الحقيقي** إن أعاد `hitTest` تصادماً
+  مع سطح متتبَّع، وإلا على شعاع المؤشر على عمق `SPAWN_DEPTH = 1.15m` أمام الكاميرا.
+- **GRAB_ONE**: الهدف = تقاطع شعاع المؤشر مع مستوى يواجه الكاميرا عند عمق المكعب + إزاحة الإمساك، مع إزاحة
+  عمق إضافية: `depthDelta = (handDepth − startHandDepth) · 2.6` → دفع اليد نحو الكاميرا يزيد المسافة
+  (المكعب يبتعد). المدى محدود بـ `AR_MIN_DIST = 0.30m` و`AR_MAX_DIST = 4.5m`.
+  الدوران = `qRel · startCubeQuat` حيث `qRel` فرق اتجاه اليد **محوَّلاً إلى محاور الكاميرا الحالية**
+  (`camQ · qRel · camQ⁻¹`)، فيدور المكعب حول محور النظر أياً كان اتجاه الهاتف. السرعة الزاوية تُقدَّر من
+  مشتقة `qRel`، وعند الإفلات تُنقل السرعة الخطية والزاوية إلى الجسم (مع دفعة إضافية للدفع الأمامي).
 - **GRAB_TWO**: إذا قرصت اليد الثانية قرب المكعب تُحسب المسافة بين نقطتي القرصة،
-  `scale = startScale · dist / startDist`، والموضع يتبع منتصف اليدين. عند رفع إحدى اليدين تعود الأخرى
-  تلقائياً إلى `GRAB_ONE`.
+  `scale = startScale · dist / startDist`، والموضع يتبع منتصف اليدين على مستوى يواجه الكاميرا. عند رفع إحدى
+  اليدين تعود الأخرى تلقائياً إلى `GRAB_ONE`.
 - **FIST DELETE**: قبضة مستمرة `1.0s` مع مكعب محدّد → حذف بتلاشٍ متقلّص (`DIE_DURATION`).
 - **HUD POSE**: كفّان مفتوحتان ومتباعدتان `1.2s` → تبديل ظهور الواجهة.
 
 ### 5.5 الفيزياء
 
-- تكامل أويلر شبه الضمني بخطوة `dt` مقيدة بـ 50ms، جاذبية `-6.0`.
-- أرضية على `GROUND_Y = -0.45` مع ارتداد `0.38` واحتكاك خطي/زاوي عند التلامس.
+- تكامل أويلر شبه الضمني بخطوة `dt` مقيدة بـ 50ms. التطبيق يستخدم `PhysicsSolver.forAr()`:
+  **بلا جاذبية وبلا أرضية** (`AR_GRAVITY = 0`، `AR_GROUND_Y = -1000`)، فالمكعب يبقى حيث وُضع في الغرفة.
+- تخميد قوي (`AR_LINEAR_DAMPING = 4.5`، `AR_ANGULAR_DAMPING = 3.0`) يجعل المكعب المرمي ينزلق قليلاً ثم
+  يتوقف خلال ثانية تقريباً بدل أن يهرب من الغرفة.
 - تصادمات المكعبات تقريب كروي (`r = 0.58 · edge`) مع تصحيح موضعي ودفع نبضي؛ المكعب الممسوك كتلة لا نهائية
   يدفع غيره ولا يتأثر.
-- حدود عالم ناعمة تمنع فقدان المكعبات، و`spawnT < 1` يوقف الفيزياء أثناء حركة الظهور.
+- حدود العالم في وضع AR بعيدة (`±1000m`) حتى لا تُقصّ المكعبات داخل غرفة، و`spawnT < 1` يوقف الفيزياء
+  أثناء حركة الظهور.
+- القيم القديمة (`GRAVITY`، `GROUND_Y`، `WORLD_*`) باقية لأن اختبارات التطابق الذهبية بُنيَت عليها.
 
 ---
 
@@ -343,21 +390,25 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
   (أسّان 110 و16)، وحافة Fresnel.
 - **التحديد**: توهّج انبعاثي نابض + **Bloom حقيقي**: يُرسم المكعب المحدَّد/المولود في FBO بنصف الدقة،
   ثم ضبابية غاوسية 9 نقاط أفقياً وعمودياً، ثم دمج جمعي فوق المشهد.
-- **الظلال**: رباعية تدرّج شعاعي على الأرضية تتّسع وتخفت مع الارتفاع.
+- **الأسطح الحقيقية**: كل `Plane` متتبَّع يُرسم كمضلّع شبه شفاف بلون سماوي خفيف وحدود ناعمة
+  (مزج مفعّل، بلا كتابة عمق) بعد خلفية الكاميرا وقبل المكعبات — فيظهر المكان الذي سيسقط عليه المكعب.
 - **الحركة**: `easeOutBack` للظهور مع دوران، Slerp للإمساك، تلاشٍ تربيعي للحذف، ومؤشرات HUD متحركة.
 
 ---
 
 ## 7. الأداء
 
-- **لا تجميد للكاميرا**: التحليل يعمل على خيط منفصل مع `STRATEGY_KEEP_ONLY_LATEST`، والاستدلال
-  `LIVE_STREAM` غير متزامن، والرسم لا ينتظر أياً منهما.
+- **لا تجميد للكاميرا**: الرسم لا ينتظر تتبّع اليد؛ تُطلب صورة CPU من ARCore (`acquireCameraImage`) دون
+  تعطيل، والاستدلال `LIVE_STREAM` غير متزامن، والنتيجة تُنشر عبر `HandFrame` عند جهوزها.
 - **تقييد المعدل**: إرسال إطار إلى MediaPipe كل `41ms` (24fps) افتراضياً و`66ms` (15fps) في الوضع الاقتصادي.
-- **تقليل البيانات**: التحليل يطلب `RGBA_8888` مباشرة (تحويل أسرع إلى Bitmap)، بدقة 640×480.
+- **تقليل البيانات**: تُحلَّل صورة ARCore بدقتها الأصلية (عادةً 640×480 أو 1280×720) دون أي نسخة وسيطة من
+  `ImageProxy`؛ تحويل YUV→RGBA يجري في C++ مباشرة على مخزن مباشر، ثم يُنسخ إلى `Bitmap` واحد يُعاد
+  استخدامه ويُمرَّر إلى MediaPipe. الإطارات الفائضة عن المعدل تُغلق فوراً دون تحويل.
 - **إدارة تكيفية**: إذا هبط متوسط FPS تحت 26 لثلاث نوافذ (0.5s) يُطفأ الـ Bloom وتُخفَّض سرعة التتبّع،
   ويعود تلقائياً عند تجاوز 42 FPS.
-- **نواة أصلية**: خطوة الفيزياء لكل المكعبات (حتى 16 مكعباً = 120 زوجاً) وتوليد الشبكة (1881 رأساً)
-  تجري في C++؛ نداء JNI واحد لكل إطار، بلا تخصيص ذاكرة، والدوال المثلثية/الأسية تُحسب مرة واحدة خارج الحلقة.
+- **نواة أصلية**: خطوة الفيزياء لكل المكعبات (حتى 16 مكعباً = 120 زوجاً)، توليد الشبكة (1881 رأساً)،
+  وتحويل YUV→RGBA (640×480 = 307200 بكسل لكل إطار) تجري في C++؛ نداء JNI واحد لكل عملية، بلا تخصيص
+  ذاكرة، والدوال المثلثية/الأسية تُحسب مرة واحدة خارج الحلقة.
 - **ذاكرة**: `HandFrame`/`HudSnapshot` كائنات صغيرة تُستبدل كل إطار (بدون تجميع)، والمخازن المؤقتة للـ GL
   تُنشأ مرة واحدة، والـ Bloom بنصف الدقة.
 - **محاولة GPU أولاً** لـ MediaPipe مع رجوع تلقائي إلى CPU عند الفشل.
@@ -371,12 +422,13 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
 ./gradlew testDebugUnitTest
 ```
 
-19 اختباراً تشغّل `SceneController` فعلياً بإحداثيات يد صناعية (نفس تنسيق MediaPipe) وتتحقق من:
+26 اختباراً تشغّل `SceneController` فعلياً بإحداثيات يد صناعية (نفس تنسيق MediaPipe) وكاميرا AR
+بمواضع ودوران صناعيين، وتتحقق من:
 
 | الاختبار | يتحقق من |
 |---|---|
 | `pinchOnEmptySpaceThenOpen_spawnsCubeAtPointer` | القرصة ثم الفتح تنشئ مكعباً تحت المؤشر وعلى العمق الصحيح |
-| `grabMoveAndRelease_carriesCubeThenLeavesItWithPhysics` | التحويم يحدّد، القرصة تمسك، التحريك يتبع اليد، والإفلات يسقط بالفيزياء |
+| `grabMoveAndRelease_carriesCubeThenLeavesItAnchoredInTheWorld` | التحويم يحدّد، القرصة تمسك، التحريك يتبع اليد، والإفلات يترك المكعب مثبّتاً في مكانه (بلا جاذبية) |
 | `twoHandsSpreadingApart_scalesCubeProportionally` | مضاعفة المسافة = مضاعفة الحجم، تنصيفها = تنصيف الحجم، والثبات بعد الإفلات |
 | `secondHandJoiningGrab_enablesScaling_andLeavingItKeepsSingleHandGrab` | انضمام اليد الثانية لعملية إمساك قائمة ثم مغادرتها |
 | `pushingHandTowardCamera_movesCubeAway_pullingBringsItCloser` | الدفع للأمام يبعد المكعب، السحب يقربه، والرمي يستمر بعد الإفلات |
@@ -384,11 +436,17 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
 | `fistHold_deletesOnlyTheSelectedCubeAfterOneSecond` | القبضة القصيرة لا تحذف، والثانية الكاملة تحذف المحدَّد فقط |
 | `resetScene_removesAllCubesAndClearsSelection` / `pinchOnEmptySpaceAfterReset_createsNewCubeAgain` | إعادة الضبط |
 | `bothOpenPalmsHeldApart_requestsHudToggle` | إيماءة إخفاء/إظهار الواجهة (مرة واحدة لكل مرة) |
-| `MathTest` (7) | رحلة الشاشة↔العالم، نصف القطر، Center-crop، الكواتيرنيونات، Slerp، التكامل |
+| `cameraMoves_cubeStaysAnchoredInTheWorld` | تحريك الكاميرا 1.5م يميناً لا يحرّك المكعب: إسقاطه على الشاشة ينزاح بالمقدار المتوقع فقط |
+| `spawnCubeOnRealSurface_placesCubeOnTheSurface` | وجود سطح حقيقي تحت المؤشر يضع المكعب فوقه (نصف حجمه على امتداد الناظم) بدل العمق الافتراضي |
+| `grabWithMovedCamera_followsTheHandRayInWorldSpace` | مع كاميرا مُزاحة، يتبع المكعب شعاع القرصة في فضاء العالم لا مستوى الكاميرا القديم |
+| `handRotationWithRotatedCamera_rotatesAboutTheViewAxis` | دوران اليد مع كاميرا مائلة يدوّر المكعب حول محور النظر الحالي بالاتجاه البصري الصحيح |
+| `MathTest` (9) | رحلة الشاشة↔العالم، الأشعة، نصف القطر، الكواتيرنيونات، Slerp، التكامل |
 | `NativeParityTest` (2) | البديل Kotlin للفيزياء والشبكة يطابق القيم الذهبية التي يجتازها C++ في `host_test` |
+| `YuvConverterTest` (1) | تحويل YUV_420_888→RGBA (بما فيه `pixelStride=2`) يطابق المتجه المرجعي في C++ |
 
-> الاختبارات لا تحتاج جهازاً؛ تعمل على JVM. (استُخدمت `unitTests.isReturnDefaultValues = true` لأن
-> `android.graphics.Color` فقط هو ما يعتمد على Android في منطق المشهد.)
+> الاختبارات لا تحتاج جهازاً ولا ARCore؛ تعمل على JVM بكاميرا افتراضية (`WorldCamera.setDefault`).
+> (استُخدمت `unitTests.isReturnDefaultValues = true` لأن `android.graphics.Color` فقط هو ما يعتمد على
+> Android في منطق المشهد.)
 > اختبار النواة الأصلية على الحاسوب (`cpp/tests/run_host_test.sh`) يحتاج `g++` أو `clang++` فقط، ويُشغَّل
 > يدوياً لأنه لا يعتمد على Gradle — راجع القسم 4.1.
 
@@ -398,10 +456,14 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
 
 | القيمة | الافتراضي | الأثر |
 |---|---|---|
-| `FOV_Y_DEG` | `62°` | مجال الرؤية الافتراضي؛ يكبر/يصغر حجم العالم الظاهري |
-| `DEFAULT_CUBE_EDGE` | `0.24` | حجم المكعب الافتراضي |
-| `SPAWN_DEPTH` | `1.15` | بُعد نقطة إنشاء المكعبات |
-| `GROUND_Y` | `-0.45` | ارتفاع الأرضية غير المرئية (مكان استقرار المكعبات وظلالها) |
+| `DEFAULT_CUBE_EDGE` | `0.24` | حجم المكعب الافتراضي (متر) |
+| `SPAWN_DEPTH` | `1.15` | بُعد نقطة الإنشاء الافتراضية عندما لا يوجد سطح حقيقي تحت المؤشر (متر) |
+| `AR_MIN_DIST / AR_MAX_DIST` | `0.30 / 4.5` | أقرب/أبعد مسافة يمكن دفع المكعب الممسوك إليها (متر) |
+| `AR_GRAVITY` | `0.0` | جاذبية وضع AR (صفر = المكعب يبقى في مكانه) |
+| `AR_LINEAR_DAMPING / AR_ANGULAR_DAMPING` | `4.5 / 3.0` | تخميد قوي يوقف المكعب المرمي خلال ثانية تقريباً |
+| `AR_NEAR / AR_FAR` | `0.05 / 60` | مستويا القص لمصفوفة إسقاط ARCore (متر) |
+| `GROUND_Y` / `GRAVITY` / `WORLD_*` | `-0.45` / `-6.0` / … | قيم وضع ما قبل ARCore، باقية لاختبارات التطابق الذهبية |
+| `FOV_Y_DEG` | `62°` | مجال رؤية الكاميرا الافتراضية (قبل وصول أول إطار ARCore وللاختبارات) |
 | `PINCH_ON / PINCH_OFF` | `0.42 / 0.62` | حساسية القرصة (قلّلها إذا كانت القرصة صعبة) |
 | `DEPTH_PUSH_GAIN` | `2.6` | قوة استجابة الدفع/السحب في العمق |
 | `FIST_HOLD_SECONDS` | `1.0` | مدة القبضة للحذف |
@@ -417,12 +479,15 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
 | المشكلة | السبب / الحل |
 |---|---|
 | شاشة داكنة بلا كاميرا | امنح إذن الكاميرا من البطاقة الظاهرة أو من إعدادات النظام ثم عُد للتطبيق |
+| بطاقة «ARCore required» | ثبّت/حدّث **Google Play Services for AR** من Play Store ثم اضغط **Retry** (أو أعد فتح التطبيق) |
 | «Hand tracking unavailable» | فشل تحميل النموذج — تأكد من وجود `app/src/main/assets/hand_landmarker.task` (مضغوط `noCompress`) |
 | الكاميرا تعمل لكن لا مؤشر | أبقِ اليد كاملة داخل الإطار على بُعد 25–50 سم، بإضاءة جيدة، والكفّ مواجهاً للكاميرا |
-| المؤشر يبتعد عن الإصبع | تأكد أن المعاينة والتحليل بنفس النسبة (4:3) — مضبوطان في `CameraController` |
+| المؤشر يبتعد عن الإصبع | التحويل يُشتق من ARCore لكل إطار؛ تأكد من عدم تجاوز `transformCoordinates2d` (نقاط المسبار) وأن `handMappingDirty` يُحدَّث عند تغيّر الهندسة |
+| لا تظهر أسطح ولا يمكن الوضع عليها | حرّك الهاتف ببطء يميناً/يساراً وأنزل الكاميرا قليلاً لتمسح الأرضية/الطاولة؛ الأسطح تحتاج نسيجاً وإضاءة كافيين. يمكن دائماً الوضع في الهواء على عمق 1.15م |
+| المكعب «يطفو» أو ينزاح عند تحريك الهاتف | مؤشر على أن ARCore فقد التتبّع (حركة سريعة أو سطح بلا تفاصيل)؛ عُد إلى حركة بطيئة وستستعيد الجلسة التتبّع تلقائياً |
 | بطء / حرارة | يُفعّل الوضع الاقتصادي تلقائياً؛ يمكن خفض `ANALYSIS_FPS_NORMAL` أو `MAX_HANDS = 1` |
-| الجهاز لا يفتح التطبيق | يتطلب OpenGL ES 3.0 (معلن في `uses-feature`)، ومعظم أجهزة 2017+ تدعمه |
-| المحاكي | غير مدعوم لتتبّع اليد (لا توجد مكتبة MediaPipe x86_64 ولا كاميرا حقيقية) |
+| الجهاز لا يفتح التطبيق | يتطلب OpenGL ES 3.0 وARCore (كلاهما معلن في `uses-feature`) |
+| المحاكي | غير مدعوم (لا تتبّع حركة ARCore ولا مكتبة MediaPipe x86_64 ولا كاميرا حقيقية) |
 | بعد إخفاء الواجهة لا تعود | استخدم إيماءة الكفّين المفتوحتين والمتباعدتين لثانية |
 | فشل البناء: `NDK not configured` / `CMake … not found` | ثبّت `ndk;27.0.12077973` و`cmake;3.22.1` من SDK Manager (أو `sdkmanager` كما في القسم 3) |
 
@@ -430,21 +495,23 @@ x = (2·screenU − 1)·halfW          y = (1 − 2·screenV)·halfH        z = 
 
 ## 11. حدود معروفة وأفكار تطوير
 
-- **ليست ARCore**: لا يوجد كشف مستويات حقيقية؛ الأرضية الظاهرية ثابتة في فضاء الكاميرا، والظلال إيهامية.
-  النتيجة «إحساس واقع مختلط» ممتاز للتفاعل، وليست تثبيتاً مترياً دقيقاً.
-- الكاميرا الافتراضية بزاوية ثابتة 62° (غير معايرة لكل جهاز)؛ يمكن قراءة FOV الحقيقي من `CameraCharacteristics`
-  لتحسين التطابق.
-- اتجاه الشاشة عمودي (Portrait) لضمان ثبات تحويل الإحداثيات.
+- **كشف الأسطح محدود بطبيعته**: ARCore يحتاج نسيجاً وإضاءة وحركة؛ الأسطح اللامعة أو البيضاء أو المظلمة
+  قد تتأخر في الظهور. الوضع في الهواء (على شعاع المؤشر) متاح دائماً كبديل.
+- **العمق معطّل** (`DepthMode.DISABLED`): المكعبات تُثبَّت على الأسطح المكتشفة أو على عمق تقديري من حجم
+  اليد، وليست أجساماً ممسوحة؛ لا توجد ظلال حقيقية ولا إطباق على العوائق.
+- **الإضاءة تقديرية وثابتة**: إضاءة المشهد من `CubeRenderer` (نصف كروية + 3 مصادر) ولا تتأثر بإضاءة الغرفة
+  الفعلية بعد (تقدير الإضاءة مفعّل في إعدادات ARCore لكنه غير مستخدم في التظليل بعد).
+- اتجاه الشاشة عمودي (Portrait) لضمان ثبات تحويل الإحداثيات وزوايا دوران الصورة.
 - `z` من MediaPipe ضجيجه أعلى من `x/y`، لذا دوران اليد يمر بتنعيم Slerp ويُتجاهل القفز > 1 راديان.
-- أفكار: كشف مستويات بالذكاء الاصطناعي، مشاركة المشهد، تسجيل/تصدير، أصوات تفاعلية، كائنات إضافية
-  (كرات/أهرامات)، دعم اليد اليسرى بتحكم منفصل، ودجت خصائص موسّع.
+- أفكار: استخدام Depth API للإطباق الحقيقي والظلال، ربط الإضاءة بتقدير ARCore، تثبيت (Cloud Anchors)
+  لمشاركة المشهد، تسجيل/تصدير، أصوات تفاعلية، كائنات إضافية (كرات/أهرامات)، ودجت خصائص موسّع.
 
 ---
 
 ## 12. الاعتمادات
 
 - [MediaPipe Tasks Vision](https://developers.google.com/mediapipe) — Apache 2.0، نموذج `hand_landmarker` (float16).
-- [AndroidX CameraX](https://developer.android.com/jetpack/androidx/releases/camera) — Apache 2.0.
+- [ARCore](https://developers.google.com/ar) — Google، Apache 2.0 (يتطلب تثبيت «Google Play Services for AR» على الجهاز).
 - [Kotlin](https://kotlinlang.org) / Gradle / Android Gradle Plugin.
 
 > أذونات التطبيق: **الكاميرا فقط**. لا إنترنت ولا تخزين ولا موقع.

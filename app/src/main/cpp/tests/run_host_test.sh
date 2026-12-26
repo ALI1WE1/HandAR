@@ -8,7 +8,7 @@ mkdir -p build
 
 CXX="${CXX:-g++}"
 "$CXX" -std=c++17 -O2 -Wall -Wextra -I. \
-    tests/host_test.cpp handar_physics.cpp handar_mesh.cpp \
+    tests/host_test.cpp handar_physics.cpp handar_mesh.cpp handar_yuv.cpp \
     -o build/host_test
 
 ./build/host_test ../../test/resources

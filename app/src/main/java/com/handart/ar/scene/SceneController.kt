@@ -4,7 +4,7 @@ import android.graphics.Color
 import com.handart.ar.core.AppConfig
 import com.handart.ar.core.Quat
 import com.handart.ar.core.Vec3
-import com.handart.ar.core.ViewMapper
+import com.handart.ar.core.WorldCamera
 import com.handart.ar.tracking.HandFrame
 import com.handart.ar.tracking.HandLandmark
 import com.handart.ar.tracking.HandObservation
@@ -16,6 +16,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlin.random.Random
 
 /**
@@ -23,27 +24,39 @@ import kotlin.random.Random
  *
  *  - per-hand derived data (pinch ratio, fist/open detection, depth, 3D orientation),
  *  - the gesture state machine (create, grab, rotate, two-hand scale, push/pull, fist delete),
- *  - cube animation and a small rigid-body simulation (gravity, bounce, collisions),
+ *  - cube animation and the rigid-body step (in the C++ core on a device),
  *  - the immutable HUD snapshot consumed by the overlay view.
+ *
+ * Everything lives in **world space**: the camera is an ARCore-tracked pose ([camera]) and
+ * cubes keep fixed world coordinates, so they stay where they were placed when the phone
+ * moves. Hand rays are cast from the camera through the fingertip; grabbing intersects that
+ * ray with a plane through the cube and facing the camera.
  *
  * Gesture summary
  * ---------------
- *  Pinch (thumb+index) on empty space, then open  -> spawn a cube at that spot
- *  Pinch on a cube and move                        -> carry it on the camera plane
- *  Rotate the hand while pinching                  -> rotate the cube on all axes
- *  Push / pull the pinching hand toward / away     -> cube moves further / closer (depth)
+ *  Pinch (thumb+index) on empty space, then open  -> place a cube there (on the real surface
+ *                                                     under the pointer when ARCore hit-tests one)
+ *  Pinch on a cube and move                        -> carry it in world space on the camera plane
+ *  Rotate the hand while pinching                  -> rotate the cube about the view axis
+ *  Push / pull the pinching hand toward / away     -> cube moves further / closer along the ray
  *  Pinch the cube with BOTH hands and spread them  -> scale (and move) the cube
  *  Fist for 1 second with a cube selected          -> delete it
  *  Both hands open and spread for 1.2 s            -> toggle the glass UI
  */
-class SceneController(private val mapper: ViewMapper) {
+class SceneController(private val camera: WorldCamera) {
 
     data class CubeInfo(val id: Int, val scale: Float, val colorRgb: Int, val colorIndex: Int)
+
+    /** Surface hit provided by ARCore: world point and the surface normal at that point. */
+    class HitInfo(val point: Vec3, val normal: Vec3)
 
     val cubes = ArrayList<CubeObject>()
 
     var selected: CubeObject? = null
         private set
+
+    /** Real-world hit test for the current frame, installed by the AR renderer. */
+    var hitTest: ((u: Float, v: Float) -> HitInfo?)? = null
 
     /** Latest HUD state (replaced once per frame, read by the UI thread). */
     @Volatile
@@ -65,13 +78,15 @@ class SceneController(private val mapper: ViewMapper) {
     private var two: TwoState? = null
     private var bothOpenTime = 0f
     private var hudToggleLocked = false
+    private var pendingCenterSpawn = false
 
     /** Rigid-body step; runs in the C++ core on a device. */
-    private val physics = PhysicsSolver()
+    private val physics = PhysicsSolver.forAr()
 
     // scratch (never leaked outside)
     private val tmpScreen = FloatArray(3)
     private val tmpWorld = Vec3()
+    private val tmpPlane = Vec3()
     private val tmpA = Vec3()
     private val tmpB = Vec3()
     private val tmpVel = Vec3()
@@ -79,8 +94,9 @@ class SceneController(private val mapper: ViewMapper) {
 
     // ===================================================================== API
 
+    /** Queues a cube at the screen centre; placed on the next frame when a surface is known. */
     fun createCubeCenter() {
-        spawnCubeAtScreen(0.5f, 0.5f, AppConfig.SPAWN_DEPTH)
+        pendingCenterSpawn = true
     }
 
     fun deleteSelected() {
@@ -124,57 +140,85 @@ class SceneController(private val mapper: ViewMapper) {
         timeSec += dt
         val now = timeSec
 
+        // 0. requests queued from the UI thread
+        if (pendingCenterSpawn) {
+            pendingCenterSpawn = false
+            spawnCubeAtScreen(0.5f, 0.5f)
+        }
+
         // 1. ingest tracking results
         if (frame != null) {
             for (obs in frame.hands) {
-                hands[obs.slot and 1].ingest(obs, mapper.contentAspect, dt, now)
+                hands[obs.slot and 1].ingest(obs, frame.imageAspect, dt, now)
             }
         }
         for (h in hands) {
             if (h.present && now - h.lastSeenTime > 0.45f) h.markMissing()
         }
 
-        // 2. gestures
-        handleInteraction(dt, now)
-
-        // 3. hover selection (glow follows the fingertip)
-        if (heldCube() == null) {
-            var best: CubeObject? = null
-            var bestScore = Float.MAX_VALUE
-            for (h in hands) {
-                if (!h.present) continue
-                for (c in cubes) {
-                    if (!c.alive || c.dying || c.spawnT < 0.6f) continue
-                    val dist = screenDistanceToCube(h.pinchU, h.pinchV, c)
-                    val threshold = pickThreshold(c)
-                    if (dist < threshold) {
-                        val score = dist - threshold * 0.35f
-                        if (score < bestScore) {
-                            bestScore = score
-                            best = c
-                        }
-                    }
-                }
-            }
-            if (best != null) {
-                setSelected(best)
-            } else {
-                val current = selected
-                // Keep the glow on a freshly spawned cube while it is still scaling in.
-                if (current == null || !current.alive || current.dying || current.spawnT >= 0.6f) {
-                    setSelected(null)
-                }
-            }
+        // 2-4. gestures only make sense while the AR camera is tracking
+        if (camera.tracking) {
+            handleInteraction(dt, now)
+            updateHover()
+            updateFistDelete()
+            updateHudPose(dt)
+        } else {
+            cancelInteraction()
         }
-
-        // 4. fist delete + HUD toggle pose
-        updateFistDelete()
-        updateHudPose(dt)
 
         // 5. animation + physics
         updateCubes(dt)
         physics.step(cubes, heldCube(), dt)
+    }
 
+    private fun cancelInteraction() {
+        grab?.let {
+            it.hand.grabbing = false
+            releaseCube(it.cube, it.vel, it.angVel)
+            grab = null
+        }
+        two?.let {
+            it.a.grabbing = false
+            it.b.grabbing = false
+            releaseCube(it.cube, it.vel, it.angVel)
+            two = null
+        }
+        bothOpenTime = 0f
+        hudToggleLocked = false
+        for (h in hands) {
+            h.createArmed = false
+            h.suppressCreate = false
+        }
+    }
+
+    private fun updateHover() {
+        if (heldCube() != null) return
+        var best: CubeObject? = null
+        var bestScore = Float.MAX_VALUE
+        for (h in hands) {
+            if (!h.present) continue
+            for (c in cubes) {
+                if (!c.alive || c.dying || c.spawnT < 0.6f) continue
+                val dist = screenDistanceToCube(h.pinchU, h.pinchV, c)
+                val threshold = pickThreshold(c)
+                if (dist < threshold) {
+                    val score = dist - threshold * 0.35f
+                    if (score < bestScore) {
+                        bestScore = score
+                        best = c
+                    }
+                }
+            }
+        }
+        if (best != null) {
+            setSelected(best)
+        } else {
+            val current = selected
+            // Keep the glow on a freshly spawned cube while it is still scaling in.
+            if (current == null || !current.alive || current.dying || current.spawnT >= 0.6f) {
+                setSelected(null)
+            }
+        }
     }
 
     // =============================================================== interaction
@@ -192,7 +236,7 @@ class SceneController(private val mapper: ViewMapper) {
                 val remaining: HandRuntime? = if (pinch0) h0 else if (pinch1) h1 else null
                 val cube = t.cube
                 if (remaining != null && cube.alive && !cube.dying) {
-                    startGrab(remaining, cube, t.planeDepth, cube.pos.copy(), now)
+                    startGrab(remaining, cube, now)
                 } else {
                     releaseCube(cube, t.vel, t.angVel)
                     h0.grabbing = false
@@ -219,7 +263,7 @@ class SceneController(private val mapper: ViewMapper) {
             if (other.present && other.pinching &&
                 screenDistanceToCube(other.pinchU, other.pinchV, g.cube) < pickThreshold(g.cube) * 1.5f
             ) {
-                startTwo(g.cube, h, other, g.planeDepth)
+                startTwo(g.cube, h, other)
                 grab = null
                 return
             }
@@ -248,10 +292,10 @@ class SceneController(private val mapper: ViewMapper) {
             }
             if (target != null) {
                 if (pinch0 && pinch1) {
-                    startTwo(target, h0, h1, -target.pos.z)
+                    startTwo(target, h0, h1)
                 } else {
                     val h = if (pinch0) h0 else h1
-                    startGrab(h, target, -target.pos.z, target.pos.copy(), now)
+                    startGrab(h, target, now)
                 }
                 h0.createArmed = false
                 h1.createArmed = false
@@ -283,11 +327,14 @@ class SceneController(private val mapper: ViewMapper) {
         if (!pinch1) h1.suppressCreate = false
     }
 
-    private fun startGrab(h: HandRuntime, cube: CubeObject, planeDepth: Float, cubePos: Vec3, now: Float) {
-        mapper.screenToWorld(h.pinchU, h.pinchV, planeDepth, tmpWorld)
-        val offset = Vec3(cubePos.x - tmpWorld.x, cubePos.y - tmpWorld.y, 0f)
-        val g = GrabState(h, cube, planeDepth, offset, h.depth, cube.quat.copy(), h.orient.copy(), cubePos.copy())
-        g.prevTarget.set(cubePos.x, cubePos.y, planeDepth)
+    private fun startGrab(h: HandRuntime, cube: CubeObject, now: Float) {
+        val dist = camera.forwardDistance(cube.pos).coerceAtLeast(AppConfig.AR_MIN_DIST)
+        if (!camera.rayPlaneHit(h.pinchU, h.pinchV, cube.pos, camera.forward, tmpWorld)) {
+            tmpWorld.set(cube.pos)
+        }
+        val offset = Vec3(cube.pos.x - tmpWorld.x, cube.pos.y - tmpWorld.y, cube.pos.z - tmpWorld.z)
+        val g = GrabState(h, cube, dist, offset, h.depth, cube.quat.copy(), h.orient.copy(), cube.pos.copy())
+        g.prevTarget.set(cube.pos)
         grab = g
         setSelected(cube)
         cube.grabbed = true
@@ -301,34 +348,37 @@ class SceneController(private val mapper: ViewMapper) {
         val h = g.hand
         val cube = g.cube
 
-        // Target: ray through the pinch point on the interaction plane, shifted by the
-        // accumulated hand-depth change (push forward -> further away, pull back -> closer).
-        mapper.screenToWorld(h.pinchU, h.pinchV, g.planeDepth, tmpWorld)
+        // Target: ray through the pinch point on the camera-facing plane at `dist`, shifted
+        // by the accumulated hand-depth change (push forward -> further away, pull -> closer).
         // Hand moves toward the camera (depth shrinks) -> cube is pushed further away.
-        // depthDelta is negative for a forward push, so the distance grows: d = planeDepth - depthDelta.
         val depthDelta = (h.depth - g.startHandDepth) * AppConfig.DEPTH_PUSH_GAIN
-        val tx = tmpWorld.x + g.offset.x
-        val ty = tmpWorld.y + g.offset.y
-        val tz = (depthDelta - g.planeDepth).coerceIn(AppConfig.WORLD_Z_FAR, AppConfig.WORLD_Z_NEAR)
-
-        if (dt > 1e-4f) {
-            val k = min(1f, dt * 14f)
-            g.vel.x += ((tx - g.prevTarget.x) / dt - g.vel.x) * k
-            g.vel.y += ((ty - g.prevTarget.y) / dt - g.vel.y) * k
-            g.vel.z += ((tz - g.prevTarget.z) / dt - g.vel.z) * k
-            g.vel.clampedLength(AppConfig.MAX_RELEASE_SPEED)
+        val dist = (g.planeDist - depthDelta).coerceIn(AppConfig.AR_MIN_DIST, AppConfig.AR_MAX_DIST)
+        camera.rayPoint(0.5f, 0.5f, dist, tmpPlane)
+        if (camera.rayPlaneHit(h.pinchU, h.pinchV, tmpPlane, camera.forward, tmpWorld)) {
+            val tx = tmpWorld.x + g.offset.x
+            val ty = tmpWorld.y + g.offset.y
+            val tz = tmpWorld.z + g.offset.z
+            if (dt > 1e-4f) {
+                val k = min(1f, dt * 14f)
+                g.vel.x += ((tx - g.prevTarget.x) / dt - g.vel.x) * k
+                g.vel.y += ((ty - g.prevTarget.y) / dt - g.vel.y) * k
+                g.vel.z += ((tz - g.prevTarget.z) / dt - g.vel.z) * k
+                g.vel.clampedLength(AppConfig.MAX_RELEASE_SPEED)
+            }
+            g.prevTarget.set(tx, ty, tz)
+            g.target.set(tx, ty, tz)
         }
-        g.prevTarget.set(tx, ty, tz)
-        g.target.set(tx, ty, tz)
 
         val follow = 1f - exp(-dt * 26f)
-        cube.pos.x += (tx - cube.pos.x) * follow
-        cube.pos.y += (ty - cube.pos.y) * follow
-        cube.pos.z += (tz - cube.pos.z) * follow
+        cube.pos.x += (g.target.x - cube.pos.x) * follow
+        cube.pos.y += (g.target.y - cube.pos.y) * follow
+        cube.pos.z += (g.target.z - cube.pos.z) * follow
 
         // Rotation: the hand's 3D orientation delta (relative to grab start) is applied
-        // to the cube's orientation at grab time.
+        // to the cube's orientation at grab time, about the current view axis.
         handRelativeRotation(h.orient, g.startHandQuat, tmpQuat)
+        val camQ = camera.orientation
+        tmpQuat.set(camQ * tmpQuat * camQ.conjugate())
         if (tmpQuat.angleTo(g.prevRel) < 1.2f) {
             val targetQ = tmpQuat * g.startCubeQuat
             Quat.slerp(cube.quat, targetQ, 1f - exp(-dt * 20f), cube.quat)
@@ -350,8 +400,6 @@ class SceneController(private val mapper: ViewMapper) {
             vel.y * AppConfig.RELEASE_VELOCITY_GAIN,
             vel.z * AppConfig.RELEASE_VELOCITY_GAIN
         )
-        // A forward push should visibly throw the cube away.
-        if (tmpVel.z < 0f) tmpVel.z *= 1.35f
         tmpVel.clampedLength(AppConfig.MAX_RELEASE_SPEED)
         cube.vel.set(tmpVel)
         cube.angVel.set(angVel).clampedLength(AppConfig.MAX_ANGULAR_SPEED)
@@ -359,17 +407,20 @@ class SceneController(private val mapper: ViewMapper) {
         cube.flash = max(cube.flash, 0.3f)
     }
 
-    private fun startTwo(cube: CubeObject, a: HandRuntime, b: HandRuntime, planeDepth: Float) {
-        mapper.screenToWorld(a.pinchU, a.pinchV, planeDepth, tmpA)
-        mapper.screenToWorld(b.pinchU, b.pinchV, planeDepth, tmpB)
-        val dist = max(0.02f, (tmpB - tmpA).length())
+    private fun startTwo(cube: CubeObject, a: HandRuntime, b: HandRuntime) {
+        val dist = camera.forwardDistance(cube.pos).coerceAtLeast(AppConfig.AR_MIN_DIST)
+        camera.rayPoint(0.5f, 0.5f, dist, tmpPlane)
+        if (!camera.rayPlaneHit(a.pinchU, a.pinchV, tmpPlane, camera.forward, tmpA)) tmpA.set(cube.pos)
+        if (!camera.rayPlaneHit(b.pinchU, b.pinchV, tmpPlane, camera.forward, tmpB)) tmpB.set(cube.pos)
+        val d = max(0.02f, (tmpB - tmpA).length())
         val midX = (tmpA.x + tmpB.x) * 0.5f
         val midY = (tmpA.y + tmpB.y) * 0.5f
-        val offset = Vec3(cube.pos.x - midX, cube.pos.y - midY, cube.pos.z + planeDepth)
+        val midZ = (tmpA.z + tmpB.z) * 0.5f
+        val offset = Vec3(cube.pos.x - midX, cube.pos.y - midY, cube.pos.z - midZ)
         val t = TwoState(
-            cube, a, b, planeDepth, dist, cube.scale,
+            cube, a, b, dist, d, cube.scale,
             cube.quat.copy(), a.orient.copy(), offset,
-            Vec3(midX, midY, planeDepth)
+            Vec3(midX, midY, midZ)
         )
         t.prevRel.set(Quat.identity())
         two = t
@@ -384,18 +435,20 @@ class SceneController(private val mapper: ViewMapper) {
 
     private fun updateTwo(t: TwoState, dt: Float, now: Float) {
         val cube = t.cube
-        mapper.screenToWorld(t.a.pinchU, t.a.pinchV, t.planeDepth, tmpA)
-        mapper.screenToWorld(t.b.pinchU, t.b.pinchV, t.planeDepth, tmpB)
-        val dist = max(0.02f, (tmpB - tmpA).length())
+        camera.rayPoint(0.5f, 0.5f, t.planeDist, tmpPlane)
+        if (!camera.rayPlaneHit(t.a.pinchU, t.a.pinchV, tmpPlane, camera.forward, tmpA)) tmpA.set(t.lastTarget)
+        if (!camera.rayPlaneHit(t.b.pinchU, t.b.pinchV, tmpPlane, camera.forward, tmpB)) tmpB.set(t.lastTarget)
+        val d = max(0.02f, (tmpB - tmpA).length())
         val midX = (tmpA.x + tmpB.x) * 0.5f
         val midY = (tmpA.y + tmpB.y) * 0.5f
+        val midZ = (tmpA.z + tmpB.z) * 0.5f
 
-        val ratio = (dist / t.startDist).coerceIn(0.1f, 6f)
+        val ratio = (d / t.startDist).coerceIn(0.1f, 6f)
         cube.scale = (t.startScale * ratio).coerceIn(AppConfig.MIN_CUBE_SCALE, AppConfig.MAX_CUBE_SCALE)
 
         val tx = midX + t.offset.x
         val ty = midY + t.offset.y
-        val tz = (-t.planeDepth + t.offset.z).coerceIn(AppConfig.WORLD_Z_FAR, AppConfig.WORLD_Z_NEAR)
+        val tz = midZ + t.offset.z
 
         if (dt > 1e-4f) {
             val k = min(1f, dt * 14f)
@@ -412,6 +465,8 @@ class SceneController(private val mapper: ViewMapper) {
         cube.pos.z += (tz - cube.pos.z) * follow
 
         handRelativeRotation(t.a.orient, t.startHandQuat, tmpQuat)
+        val camQ = camera.orientation
+        tmpQuat.set(camQ * tmpQuat * camQ.conjugate())
         if (tmpQuat.angleTo(t.prevRel) < 1.2f) {
             val targetQ = tmpQuat * t.startCubeQuat
             Quat.slerp(cube.quat, targetQ, 1f - exp(-dt * 20f), cube.quat)
@@ -428,9 +483,9 @@ class SceneController(private val mapper: ViewMapper) {
 
     /**
      * Rotation of the hand since the grab started, converted from the image frame
-     * (x right, y DOWN) used by MediaPipe landmarks into world space (y UP).
-     * A reflection F = diag(1,-1,1) maps world -> image, so a relative rotation
-     * q = (x,y,z,w) becomes (-x, y, -z, w) in world space.
+     * (x right, y DOWN) used by MediaPipe landmarks into a camera frame (x right, y UP).
+     * A reflection F = diag(1,-1,1) maps camera -> image, so a relative rotation
+     * q = (x,y,z,w) becomes (-x, y, -z, w) in the camera frame.
      */
     private fun handRelativeRotation(current: Quat, start: Quat, out: Quat) {
         val q = current * start.conjugate()
@@ -529,20 +584,23 @@ class SceneController(private val mapper: ViewMapper) {
     }
 
     private fun pickThreshold(c: CubeObject): Float {
-        val depth = -c.pos.z
-        if (depth < 0.05f) return 0f
-        return mapper.normalizedRadius(c.half, depth) * 1.35f + AppConfig.PICK_EXTRA_MARGIN
+        if (!camera.project(c.pos, tmpScreen)) return 0f
+        return camera.normalizedRadius(c.half, tmpScreen[2]) * 1.35f + AppConfig.PICK_EXTRA_MARGIN
     }
 
     /** Height-normalized screen distance between a pointer (u,v) and the cube's projected centre. */
     private fun screenDistanceToCube(su: Float, sv: Float, c: CubeObject): Float {
-        mapper.project(c.pos, tmpScreen)
-        if (tmpScreen[2] < 0f) return Float.MAX_VALUE
-        val dx = (su - tmpScreen[0]) * mapper.screenAspect
+        if (!camera.project(c.pos, tmpScreen)) return Float.MAX_VALUE
+        val dx = (su - tmpScreen[0]) * camera.screenAspect
         val dy = sv - tmpScreen[1]
         return sqrt(dx * dx + dy * dy)
     }
 
+    /**
+     * Spawns a cube under the screen point (su, sv). When ARCore reports a real surface under
+     * that point the cube is placed on it (offset by half its edge along the surface normal),
+     * otherwise it appears [depth] meters in front of the camera along the pointer ray.
+     */
     fun spawnCubeAtScreen(su: Float, sv: Float, depth: Float = AppConfig.SPAWN_DEPTH): CubeObject? {
         val held = heldCube()
         if (cubes.size >= AppConfig.MAX_CUBES) {
@@ -550,16 +608,26 @@ class SceneController(private val mapper: ViewMapper) {
             cubes.remove(oldest)
             if (selected === oldest) setSelected(null)
         }
-        val u = su.coerceIn(0.06f, 0.94f)
-        val v = sv.coerceIn(0.10f, 0.90f)
-        mapper.screenToWorld(u, v, depth, tmpWorld)
-        val minY = AppConfig.GROUND_Y + AppConfig.DEFAULT_CUBE_EDGE * 0.5f + 0.02f
+        val u = su.coerceIn(0.04f, 0.96f)
+        val v = sv.coerceIn(0.06f, 0.94f)
+        val half = AppConfig.DEFAULT_CUBE_EDGE * 0.5f
+        val hit = hitTest?.invoke(u, v)
+        if (hit != null) {
+            val lift = half + 0.004f
+            tmpWorld.set(
+                hit.point.x + hit.normal.x * lift,
+                hit.point.y + hit.normal.y * lift,
+                hit.point.z + hit.normal.z * lift
+            )
+        } else {
+            camera.rayPoint(u, v, depth, tmpWorld)
+        }
         val idx = colorCursor % AppConfig.PALETTE.size
         val p = AppConfig.PALETTE[idx]
         colorCursor++
         val cube = CubeObject(
             nextId++,
-            Vec3(tmpWorld.x, max(tmpWorld.y, minY), tmpWorld.z),
+            Vec3(tmpWorld.x, tmpWorld.y, tmpWorld.z),
             Vec3(p[0], p[1], p[2]),
             idx
         )
@@ -580,8 +648,8 @@ class SceneController(private val mapper: ViewMapper) {
                 c.quat.set(Quat.fromAxisAngle(0f, 1f, 0f, s * s * 2.8f))
                 if (c.spawnT >= 1f) {
                     c.quat.set(Quat.identity())
-                    c.vel.set(0f, -0.3f, 0f)
-                    c.angVel.set(rand(-1.2f, 1.2f), rand(-0.8f, 0.8f), rand(-1.2f, 1.2f))
+                    c.vel.set(0f, 0f, 0f)
+                    c.angVel.set(rand(-0.5f, 0.5f), rand(-0.5f, 0.5f), rand(-0.5f, 0.5f))
                 }
             }
             if (c.dying) c.dieT += dt
@@ -650,8 +718,9 @@ class SceneController(private val mapper: ViewMapper) {
     private class GrabState(
         val hand: HandRuntime,
         val cube: CubeObject,
-        /** Positive distance of the interaction plane in front of the camera. */
-        val planeDepth: Float,
+        /** Distance of the camera-facing interaction plane, along the camera forward axis. */
+        val planeDist: Float,
+        /** World-space offset between the cube centre and the ray/plane hit at grab time. */
         val offset: Vec3,
         val startHandDepth: Float,
         val startCubeQuat: Quat,
@@ -668,8 +737,8 @@ class SceneController(private val mapper: ViewMapper) {
         val cube: CubeObject,
         val a: HandRuntime,
         val b: HandRuntime,
-        /** Positive distance of the interaction plane in front of the camera. */
-        val planeDepth: Float,
+        /** Distance of the camera-facing interaction plane, along the camera forward axis. */
+        val planeDist: Float,
         val startDist: Float,
         val startScale: Float,
         val startCubeQuat: Quat,
@@ -683,7 +752,7 @@ class SceneController(private val mapper: ViewMapper) {
     }
 
     /**
-     * Per-hand derived state. Kept as an inner class because it reads the shared [mapper].
+     * Per-hand derived state.
      */
     private inner class HandRuntime(val slot: Int) {
         var present = false
@@ -716,7 +785,6 @@ class SceneController(private val mapper: ViewMapper) {
         private val s = Vec3()
         private val s2 = Vec3()
         private val n = Vec3()
-        private val tmp2 = FloatArray(2)
         private var hasOrient = false
 
         private fun lmX(i: Int) = landmarks[i * 3]
@@ -735,7 +803,7 @@ class SceneController(private val mapper: ViewMapper) {
             val sy = lmY(HandLandmark.MIDDLE_MCP) - lmY(HandLandmark.WRIST)
             val span = sqrt(sx * sx + sy * sy).coerceAtLeast(0.03f)
             handSize = if (first) span else handSize + (span - handSize) * min(1f, dt * 12f)
-            val d = mapper.depthFromHandSpan(handSize)
+            val d = depthFromHandSpan(handSize)
             depth = if (first || !depthInit) {
                 depthInit = true
                 d
@@ -783,17 +851,24 @@ class SceneController(private val mapper: ViewMapper) {
             }
 
             // smoothed screen positions of the index tip (cursor) and pinch midpoint
-            mapper.imageToScreen(lmX(HandLandmark.INDEX_TIP), lmY(HandLandmark.INDEX_TIP), tmp2)
+            val scr = obs.screen
             val k = if (first) 1f else min(1f, dt * 26f)
-            cursorU += (tmp2[0] - cursorU) * k
-            cursorV += (tmp2[1] - cursorV) * k
-            mapper.imageToScreen(
-                (lmX(HandLandmark.INDEX_TIP) + lmX(HandLandmark.THUMB_TIP)) * 0.5f,
-                (lmY(HandLandmark.INDEX_TIP) + lmY(HandLandmark.THUMB_TIP)) * 0.5f,
-                tmp2
-            )
-            pinchU += (tmp2[0] - pinchU) * k
-            pinchV += (tmp2[1] - pinchV) * k
+            if (scr != null) {
+                val i = HandLandmark.INDEX_TIP
+                val t = HandLandmark.THUMB_TIP
+                cursorU += (scr[i * 2] - cursorU) * k
+                cursorV += (scr[i * 2 + 1] - cursorV) * k
+                pinchU += ((scr[i * 2] + scr[t * 2]) * 0.5f - pinchU) * k
+                pinchV += ((scr[i * 2 + 1] + scr[t * 2 + 1]) * 0.5f - pinchV) * k
+            } else {
+                // synthetic frames without a screen mapping: landmarks are screen coords
+                val i = HandLandmark.INDEX_TIP
+                val t = HandLandmark.THUMB_TIP
+                cursorU += (lmX(i) - cursorU) * k
+                cursorV += (lmY(i) - cursorV) * k
+                pinchU += ((lmX(i) + lmX(t)) * 0.5f - pinchU) * k
+                pinchV += ((lmY(i) + lmY(t)) * 0.5f - pinchV) * k
+            }
 
             // 3D hand orientation from landmarks (palm frame)
             f.set(
@@ -851,6 +926,20 @@ class SceneController(private val mapper: ViewMapper) {
             val tipLen = sqrt(tdx * tdx + tdy * tdy)
             val pipLen = sqrt(pdx * pdx + pdy * pdy)
             return tipLen > pipLen * 1.12f + 0.015f
+        }
+    }
+
+    companion object {
+        private val TAN_HALF_FOV = tan(Math.toRadians(AppConfig.FOV_Y_DEG.toDouble()) * 0.5).toFloat()
+
+        /**
+         * Estimates the hand distance from the apparent wrist->middle-MCP span
+         * (height-normalized units), assuming the nominal hand size and field of view.
+         */
+        fun depthFromHandSpan(span: Float): Float {
+            if (span < 1e-4f) return AppConfig.HAND_DEPTH_MAX
+            val d = AppConfig.HAND_SPAN_METERS / (2f * span * TAN_HALF_FOV)
+            return d.coerceIn(AppConfig.HAND_DEPTH_MIN, AppConfig.HAND_DEPTH_MAX)
         }
     }
 }

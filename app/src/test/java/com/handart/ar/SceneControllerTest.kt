@@ -1,7 +1,9 @@
 package com.handart.ar
 
 import com.handart.ar.core.AppConfig
-import com.handart.ar.core.ViewMapper
+import com.handart.ar.core.Quat
+import com.handart.ar.core.Vec3
+import com.handart.ar.core.WorldCamera
 import com.handart.ar.scene.CubeObject
 import com.handart.ar.scene.SceneController
 import com.handart.ar.tracking.HandFrame
@@ -32,7 +34,7 @@ class SceneControllerTest {
     private val screenH = 2400
     private val contentAspect = 0.75f // portrait 3:4 upright camera content
 
-    private lateinit var mapper: ViewMapper
+    private lateinit var camera: WorldCamera
     private lateinit var scene: SceneController
     private var timeSec = 0f
     private var seq = 0L
@@ -71,9 +73,11 @@ class SceneControllerTest {
 
     @Before
     fun setUp() {
-        mapper = ViewMapper()
-        mapper.update(screenW, screenH, contentAspect)
-        scene = SceneController(mapper)
+        // A neutral camera at the world origin looking down -Z (the pre-ARCore mapping);
+        // AR-specific poses are installed explicitly by the world-space tests below.
+        camera = WorldCamera()
+        camera.setDefault(screenW.toFloat() / screenH, AppConfig.FOV_Y_DEG)
+        scene = SceneController(camera)
         timeSec = 0f
         seq = 0L
     }
@@ -110,7 +114,22 @@ class SceneControllerTest {
             arr[i * 3 + 1] = imageV + ry * span
             arr[i * 3 + 2] = 0f
         }
-        return HandObservation(slot, arr, if (slot == 0) "Right" else "Left", 0.95f)
+        // Landmarks are in upright image space; the screen position is the center-cropped view.
+        val screen = FloatArray(42)
+        for (i in 0 until 21) {
+            val mapped = imageToScreen(arr[i * 3], arr[i * 3 + 1])
+            screen[i * 2] = mapped[0]
+            screen[i * 2 + 1] = mapped[1]
+        }
+        return HandObservation(slot, arr, if (slot == 0) "Right" else "Left", 0.95f, screen)
+    }
+
+    /** Center-crop mapping used by the app: upright image normalized -> screen normalized. */
+    private fun imageToScreen(u: Float, v: Float): FloatArray {
+        val screenAspect = screenW.toFloat() / screenH
+        val fx = minOf(1f, screenAspect / contentAspect)
+        val fy = minOf(1f, contentAspect / screenAspect)
+        return floatArrayOf(0.5f + (u - 0.5f) / fx, 0.5f + (v - 0.5f) / fy)
     }
 
     private fun step(hands: List<HandObservation>, frames: Int = 1) {
@@ -124,7 +143,7 @@ class SceneControllerTest {
     /** Screen-space projection of a cube's centre. */
     private fun cubeScreen(c: CubeObject): FloatArray {
         val out = FloatArray(3)
-        mapper.project(c.pos, out)
+        camera.project(c.pos, out)
         return out
     }
 
@@ -136,8 +155,8 @@ class SceneControllerTest {
         return floatArrayOf(0.5f + (su - 0.5f) * fx, 0.5f + (sv - 0.5f) * fy)
     }
 
-    /** Spawns a cube at the screen centre and lets it finish spawning and settle on the floor. */
-    private fun spawnSettledCube(): CubeObject {
+    /** Spawns a cube at the screen centre and lets the spawn animation finish. */
+    private fun spawnCube(): CubeObject {
         val cube = scene.spawnCubeAtScreen(0.5f, 0.5f)!!
         step(emptyList(), 150)
         return cube
@@ -159,7 +178,7 @@ class SceneControllerTest {
 
         val cube = scene.cubes[0]
         val out = FloatArray(3)
-        mapper.project(cube.pos, out)
+        camera.project(cube.pos, out)
         assertEquals("cube should spawn under the pinch (x)", 0.42f, out[0], 0.05f)
         assertEquals("cube should spawn under the pinch (y)", 0.48f, out[1], 0.06f)
         assertEquals(AppConfig.SPAWN_DEPTH, -cube.pos.z, 0.02f)
@@ -168,9 +187,9 @@ class SceneControllerTest {
     }
 
     @Test
-    fun grabMoveAndRelease_carriesCubeThenLeavesItWithPhysics() {
-        val cube = spawnSettledCube()
-        assertEquals("cube should rest on the floor", AppConfig.GROUND_Y + cube.half, cube.pos.y, 0.03f)
+    fun grabMoveAndRelease_carriesCubeThenLeavesItAnchoredInTheWorld() {
+        val cube = spawnCube()
+        assertEquals("cube should stay at its spawn depth", -AppConfig.SPAWN_DEPTH, cube.pos.z, 0.02f)
 
         val s = cubeScreen(cube)
         val img = imageFromScreen(s[0], s[1])
@@ -195,13 +214,14 @@ class SceneControllerTest {
         assertEquals("releasing must not spawn another cube", 1, scene.cubes.size)
         val afterRelease = cube.pos.copy()
         step(emptyList(), 40)
-        assertTrue("released cube should keep moving under gravity", cube.pos.y < afterRelease.y - 0.05f)
-        assertTrue("released cube should settle on the floor", abs(cube.pos.y - (AppConfig.GROUND_Y + cube.half)) < 0.08f)
+        assertTrue("released cube should stay where it was left (y)", abs(cube.pos.y - afterRelease.y) < 0.02f)
+        assertTrue("released cube should stay where it was left (x)", abs(cube.pos.x - afterRelease.x) < 0.02f)
+        assertTrue("released cube should stay where it was left (z)", abs(cube.pos.z - afterRelease.z) < 0.02f)
     }
 
     @Test
     fun twoHandsSpreadingApart_scalesCubeProportionally() {
-        val cube = spawnSettledCube()
+        val cube = spawnCube()
         val s = cubeScreen(cube)
         val left = imageFromScreen(s[0] - 0.07f, s[1])
         val right = imageFromScreen(s[0] + 0.07f, s[1])
@@ -248,7 +268,7 @@ class SceneControllerTest {
 
     @Test
     fun secondHandJoiningGrab_enablesScaling_andLeavingItKeepsSingleHandGrab() {
-        val cube = spawnSettledCube()
+        val cube = spawnCube()
         val s = cubeScreen(cube)
         val img = imageFromScreen(s[0], s[1])
         step(listOf(handPose(openPose, img[0], img[1], 0.2f, slot = 0)), 8)
@@ -305,7 +325,7 @@ class SceneControllerTest {
 
     @Test
     fun pushingHandTowardCamera_movesCubeAway_pullingBringsItCloser() {
-        val cube = spawnSettledCube()
+        val cube = spawnCube()
         val s = cubeScreen(cube)
         val img = imageFromScreen(s[0], s[1])
         step(listOf(handPose(openPose, img[0], img[1], 0.2f)), 6)
@@ -335,7 +355,7 @@ class SceneControllerTest {
 
     @Test
     fun rotatingHandWhileGrabbing_rotatesCubeInTheSameVisualDirection() {
-        val cube = spawnSettledCube()
+        val cube = spawnCube()
         val s = cubeScreen(cube)
         val img = imageFromScreen(s[0], s[1])
         step(listOf(handPose(openPose, img[0], img[1], 0.2f)), 6)
@@ -358,7 +378,7 @@ class SceneControllerTest {
 
     @Test
     fun fistHold_deletesOnlyTheSelectedCubeAfterOneSecond() {
-        val cube = spawnSettledCube()
+        val cube = spawnCube()
         val s = cubeScreen(cube)
         val img = imageFromScreen(s[0], s[1])
 
@@ -380,7 +400,7 @@ class SceneControllerTest {
 
     @Test
     fun resetScene_removesAllCubesAndClearsSelection() {
-        spawnSettledCube()
+        spawnCube()
         scene.spawnCubeAtScreen(0.3f, 0.4f)
         scene.spawnCubeAtScreen(0.7f, 0.4f)
         assertEquals(3, scene.cubes.size)
@@ -392,7 +412,7 @@ class SceneControllerTest {
 
     @Test
     fun pinchOnEmptySpaceAfterReset_createsNewCubeAgain() {
-        spawnSettledCube()
+        spawnCube()
         scene.resetScene()
         step(emptyList(), 30)
 
@@ -420,4 +440,111 @@ class SceneControllerTest {
         step(hands, 60)
         assertEquals("the pose must not retrigger while held", 1, toggles)
     }
+
+    // ------------------------------------------------------- world-space (ARCore)
+
+    /** Installs a camera pose: position + yaw (about +Y) and pitch (about +X). */
+    private fun setCameraPose(px: Float, py: Float, pz: Float, yawRad: Float = 0f, pitchRad: Float = 0f) {
+        val q = Quat.fromAxisAngle(0f, 1f, 0f, yawRad) * Quat.fromAxisAngle(1f, 0f, 0f, pitchRad)
+        val r = FloatArray(16)
+        WorldCamera.identity(r)
+        q.toMatrix(r, 0)
+        val v = FloatArray(16)
+        // view rotation = R^T
+        v[0] = r[0]; v[1] = r[4]; v[2] = r[8]
+        v[4] = r[1]; v[5] = r[5]; v[6] = r[9]
+        v[8] = r[2]; v[9] = r[6]; v[10] = r[10]
+        v[15] = 1f
+        // view translation = -R^T * pos
+        v[12] = -(v[0] * px + v[4] * py + v[8] * pz)
+        v[13] = -(v[1] * px + v[5] * py + v[9] * pz)
+        v[14] = -(v[2] * px + v[6] * py + v[10] * pz)
+        System.arraycopy(v, 0, camera.view, 0, 16)
+        camera.refresh()
+    }
+
+    private fun placeCubeAt(p: Vec3): CubeObject {
+        val c = CubeObject(100 + scene.cubes.size, p.copy(), Vec3(1f, 1f, 1f), 0)
+        c.spawnT = 1f
+        scene.cubes.add(c)
+        return c
+    }
+
+    @Test
+    fun cameraMoves_cubeStaysAnchoredInTheWorld() {
+        val cube = spawnCube()
+        val before = cube.pos.copy()
+        val screenBefore = cubeScreen(cube)
+
+        // walk 0.8 m to the side and turn 20 degrees: the cube must not move in the room
+        setCameraPose(0.8f, 0.1f, 0.4f, yawRad = Math.toRadians(-20.0).toFloat())
+        step(emptyList(), 10)
+        assertEquals("cube must keep its world X", before.x, cube.pos.x, 1e-4f)
+        assertEquals("cube must keep its world Y", before.y, cube.pos.y, 1e-4f)
+        assertEquals("cube must keep its world Z", before.z, cube.pos.z, 1e-4f)
+
+        val screenAfter = cubeScreen(cube)
+        val moved = abs(screenAfter[0] - screenBefore[0]) + abs(screenAfter[1] - screenBefore[1])
+        assertTrue("cube must project to a new screen position after the camera moved ($moved)", moved > 0.05f)
+    }
+
+    @Test
+    fun spawnCubeOnRealSurface_placesCubeOnTheSurface() {
+        scene.hitTest = { _, _ -> SceneController.HitInfo(Vec3(0.1f, -0.5f, -1.4f), Vec3(0f, 1f, 0f)) }
+        val cube = scene.spawnCubeAtScreen(0.3f, 0.62f)!!
+        val half = AppConfig.DEFAULT_CUBE_EDGE * 0.5f
+        assertEquals("cube centre X = surface hit X", 0.1f, cube.pos.x, 1e-4f)
+        assertEquals("cube centre Z = surface hit Z", -1.4f, cube.pos.z, 1e-4f)
+        assertEquals("cube rests on the surface (half edge above it)", -0.5f + half + 0.004f, cube.pos.y, 1e-4f)
+    }
+
+    @Test
+    fun grabWithMovedCamera_followsTheHandRayInWorldSpace() {
+        // camera 1.5 m back, looking down -Z; cube 2 m in front of it
+        setCameraPose(0f, 0f, 1.5f)
+        val cube = placeCubeAt(Vec3(0.1f, 0f, -0.5f))
+        val s = cubeScreen(cube)
+        val img = imageFromScreen(s[0], s[1])
+        step(listOf(handPose(openPose, img[0], img[1], 0.2f)), 8)
+        step(listOf(handPose(pinchPose, img[0], img[1], 0.2f)), 10)
+        assertTrue("pinching the cube should grab it", cube.grabbed)
+
+        val before = cube.pos.copy()
+        val target = imageFromScreen(s[0] + 0.12f, s[1])
+        step(listOf(handPose(pinchPose, target[0], target[1], 0.2f)), 40)
+        assertTrue("cube should follow the hand ray in +X (${before.x} -> ${cube.pos.x})", cube.pos.x > before.x + 0.05f)
+        assertEquals("carrying on the camera plane keeps the world depth", before.z, cube.pos.z, 0.04f)
+        assertEquals("carrying on the camera plane keeps the height", before.y, cube.pos.y, 0.04f)
+
+        step(listOf(handPose(openPose, target[0], target[1], 0.2f)), 4)
+        assertFalse(cube.grabbed)
+        val released = cube.pos.copy()
+        step(emptyList(), 30)
+        assertEquals("released cube stays where it was left", released.x, cube.pos.x, 0.02f)
+        assertEquals(released.y, cube.pos.y, 0.02f)
+        assertEquals(released.z, cube.pos.z, 0.02f)
+    }
+
+    @Test
+    fun handRotationWithRotatedCamera_rotatesAboutTheViewAxis() {
+        // camera turned 90 degrees to the left: it looks down world -X, its right is world -Z
+        setCameraPose(0f, 0f, 0f, yawRad = Math.toRadians(90.0).toFloat())
+        val cube = placeCubeAt(Vec3(-1.5f, 0f, 0f))
+        val s = cubeScreen(cube)
+        val img = imageFromScreen(s[0], s[1])
+        step(listOf(handPose(openPose, img[0], img[1], 0.2f)), 8)
+        step(listOf(handPose(pinchPose, img[0], img[1], 0.2f)), 10)
+        assertTrue("pinching the cube should grab it", cube.grabbed)
+        val q0 = cube.quat.copy()
+
+        val angle = Math.toRadians(30.0).toFloat()
+        step(listOf(handPose(pinchPose, img[0], img[1], 0.2f, rotationRad = angle)), 50)
+        val dq = cube.quat * q0.conjugate()
+        val rotated = 2f * acos(abs(dq.w).coerceIn(0f, 1f))
+        assertEquals("cube should rotate by ~30 degrees", angle, rotated, 0.08f)
+        // the old -Z (view) axis is now world -X (the camera looks down -X)
+        assertTrue("rotation must be about the camera view axis (got ${dq.x}, ${dq.y}, ${dq.z})", dq.x < -0.15f)
+        assertTrue("rotation must not tilt about the other axes", abs(dq.y) < 0.15f && abs(dq.z) < 0.15f)
+    }
+
 }

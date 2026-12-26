@@ -23,8 +23,8 @@ android {
         applicationId = "com.handart.ar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
     }
 
     externalNativeBuild {
@@ -98,10 +98,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.2")
 
-    val camerax = "1.4.2"
-    implementation("androidx.camera:camera-core:$camerax")
-    implementation("androidx.camera:camera-camera2:$camerax")
-    implementation("androidx.camera:camera-lifecycle:$camerax")
+    // ARCore: camera, motion tracking, plane detection and hit testing.
+    implementation("com.google.ar:core:1.45.0")
 
     implementation("com.google.mediapipe:tasks-vision:0.10.21")
 

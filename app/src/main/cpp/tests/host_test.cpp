@@ -3,7 +3,7 @@
 // Kotlin reference implementation (app/src/test/resources/*.txt).
 //
 // Build & run from app/src/main/cpp:
-//   g++ -std=c++17 -O2 -I. tests/host_test.cpp handar_physics.cpp handar_mesh.cpp -o build/host_test
+//   g++ -std=c++17 -O2 -I. tests/host_test.cpp handar_physics.cpp handar_mesh.cpp handar_yuv.cpp -o build/host_test
 //   ./build/host_test ../../test/resources
 // (or simply ./tests/run_host_test.sh)
 #include <algorithm>
@@ -17,6 +17,7 @@
 
 #include "handar_mesh.h"
 #include "handar_physics.h"
+#include "handar_yuv.h"
 
 namespace {
 
@@ -242,6 +243,33 @@ void testMesh(const std::string& path) {
               << " sampled vertices, " << fx.indices.size() << " sampled indices\n";
 }
 
+// ------------------------------------------------------------------------------- YUV
+
+void testYuv() {
+    // 4x2 semi-planar frame (U/V interleaved, pixel stride 2) with two 2x2 chroma blocks.
+    constexpr int kWidth = 4;
+    constexpr int kHeight = 2;
+    const uint8_t y[kWidth * kHeight] = {16, 128, 235, 64, 100, 150, 50, 200};
+    const uint8_t u[kWidth] = {128, 0, 200, 0};
+    // Each plane pointer starts at its first sample (Android gives V an offset into the interleaved buffer).
+    const uint8_t v[kWidth] = {128, 0, 60, 0};
+    const uint8_t expected[kWidth * kHeight * 4] = {
+        0, 0, 0, 255, 130, 130, 130, 255, 146, 255, 255, 255, 0, 83, 201, 255,
+        98, 98, 98, 255, 156, 156, 156, 255, 0, 67, 185, 255, 106, 241, 255, 255};
+
+    uint8_t out[kWidth * kHeight * 4] = {0};
+    handar::yuvToRgba(y, kWidth, 1, u, kWidth, 2, v, kWidth, 2, kWidth, kHeight, out, kWidth * 4);
+
+    for (int i = 0; i < kWidth * kHeight * 4; ++i) {
+        if (out[i] != expected[i]) {
+            fail("yuv byte " + std::to_string(i) + ": native=" + std::to_string(out[i]) +
+                 " expected=" + std::to_string(expected[i]));
+            return;
+        }
+    }
+    std::cout << "yuv: " << kWidth * kHeight << " pixels match the reference vector\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -252,6 +280,7 @@ int main(int argc, char** argv) {
     const std::string dir = argv[1];
     testPhysics(dir + "/physics_golden.txt");
     testMesh(dir + "/mesh_golden.txt");
+    testYuv();
     if (g_failures > 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;

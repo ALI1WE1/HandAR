@@ -43,6 +43,26 @@ object AppConfig {
     const val WORLD_Z_NEAR = -0.32f
     const val WORLD_Z_FAR = -4.8f
 
+    // ---------------------------------------------------------------- AR space
+    /** Closest / farthest distance (meters) a grabbed cube can be pushed along the view ray. */
+    const val AR_MIN_DIST = 0.30f
+    const val AR_MAX_DIST = 4.5f
+    /**
+     * AR rigid-body tuning: cubes are anchored in the real world (no gravity, no floor), a
+     * thrown cube glides briefly and stops thanks to the stronger damping, and the world
+     * bounds are pushed far away so nothing gets clamped inside a room.
+     */
+    const val AR_GRAVITY = 0f
+    const val AR_GROUND_Y = -1000f
+    const val AR_LINEAR_DAMPING = 4.5f
+    const val AR_ANGULAR_DAMPING = 3.0f
+    const val AR_WORLD_LIMIT = 1000f
+
+    // ------------------------------------------------------------------- ARCore
+    /** Near / far clip planes (meters) for the ARCore projection matrix. */
+    const val AR_NEAR = 0.05f
+    const val AR_FAR = 60f
+
     // ---------------------------------------------------------------- gestures
     /** Pinch starts when thumb-tip/index-tip distance / hand-size drops below this. */
     const val PINCH_ON = 0.42f

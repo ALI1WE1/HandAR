@@ -15,11 +15,15 @@
     <string name="panel_label_size">Size</string>
     <string name="panel_label_color">Color</string>
     <string name="panel_close">Close</string>
-    <string name="panel_hint">Pinch a cube to move it · rotate your hand to spin · both hands to scale · fist 1 s to delete</string>
+    <string name="panel_hint">Pinch to place a cube on a real surface · pinch a cube to move it in the room · rotate your hand to spin · both hands to scale · fist 1 s to delete</string>
 
     <!-- Permission card -->
     <string name="permission_title">Camera permission required</string>
-    <string name="permission_body">HandAR uses the back camera to track your hands and place 3D objects in the real world. Please allow camera access to continue.</string>
+    <string name="permission_body">HandAR uses ARCore and the back camera to track your hands and anchor 3D objects in the real world. Please allow camera access to continue.</string>
     <string name="permission_grant">Allow Camera</string>
     <string name="permission_settings">Open Settings</string>
+
+    <!-- ARCore card -->
+    <string name="arcore_title">ARCore required</string>
+    <string name="arcore_retry">Retry</string>
 </resources>

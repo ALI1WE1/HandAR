@@ -15,7 +15,18 @@ import kotlin.math.sqrt
  * reference implementation below runs instead. Both paths are pinned to the same golden
  * vectors in `app/src/test/resources/physics_golden.txt`.
  */
-class PhysicsSolver {
+class PhysicsSolver(
+    private val gravity: Float = AppConfig.GRAVITY,
+    private val restitution: Float = AppConfig.RESTITUTION,
+    private val linearDamping: Float = AppConfig.LINEAR_DAMPING,
+    private val angularDamping: Float = AppConfig.ANGULAR_DAMPING,
+    private val groundY: Float = AppConfig.GROUND_Y,
+    private val worldXLimit: Float = AppConfig.WORLD_X_LIMIT,
+    private val worldYLimit: Float = AppConfig.WORLD_Y_LIMIT,
+    private val worldZNear: Float = AppConfig.WORLD_Z_NEAR,
+    private val worldZFar: Float = AppConfig.WORLD_Z_FAR,
+    private val collisionRestitution: Float = AppConfig.COLLISION_RESTITUTION
+) {
 
     /** "native" on a device, "kotlin" on a plain JVM. */
     val backend: String
@@ -27,16 +38,16 @@ class PhysicsSolver {
     private var lastCount = 0
 
     private val params = floatArrayOf(
-        AppConfig.GRAVITY,
-        AppConfig.RESTITUTION,
-        AppConfig.LINEAR_DAMPING,
-        AppConfig.ANGULAR_DAMPING,
-        AppConfig.GROUND_Y,
-        AppConfig.WORLD_X_LIMIT,
-        AppConfig.WORLD_Y_LIMIT,
-        AppConfig.WORLD_Z_NEAR,
-        AppConfig.WORLD_Z_FAR,
-        AppConfig.COLLISION_RESTITUTION
+        gravity,
+        restitution,
+        linearDamping,
+        angularDamping,
+        groundY,
+        worldXLimit,
+        worldYLimit,
+        worldZNear,
+        worldZFar,
+        collisionRestitution
     )
 
     /** Advances the simulation by [dt] seconds. [held] is the cube carried by a hand, if any. */
@@ -124,16 +135,16 @@ class PhysicsSolver {
      * the readable reference and as the fallback for hosts without the native library.
      */
     internal fun stepKotlin(cubes: MutableList<CubeObject>, held: CubeObject?, dt: Float) {
-        val floor = AppConfig.GROUND_Y
-        val drag = exp(-AppConfig.LINEAR_DAMPING * dt)
-        val angDrag = exp(-AppConfig.ANGULAR_DAMPING * dt)
+        val floor = groundY
+        val drag = exp(-linearDamping * dt)
+        val angDrag = exp(-angularDamping * dt)
         val contactFriction = exp(-dt * 6f)
 
         for (i in cubes.indices) {
             val c = cubes[i]
             if (c === held || c.dying || c.spawnT < 1f) continue
 
-            c.vel.y += AppConfig.GRAVITY * dt
+            c.vel.y += gravity * dt
             c.vel.x *= drag
             c.vel.z *= drag
 
@@ -147,7 +158,7 @@ class PhysicsSolver {
             if (c.pos.y < floorY) {
                 c.pos.y = floorY
                 if (c.vel.y < 0f) {
-                    c.vel.y = if (c.vel.y < -1.0f) -c.vel.y * AppConfig.RESTITUTION else 0f
+                    c.vel.y = if (c.vel.y < -1.0f) -c.vel.y * restitution else 0f
                 }
                 c.vel.x *= contactFriction
                 c.vel.z *= contactFriction
@@ -166,18 +177,18 @@ class PhysicsSolver {
             c.angVel.z *= angDrag
 
             // soft world bounds so cubes never get lost
-            if (c.pos.x > AppConfig.WORLD_X_LIMIT) {
-                c.pos.x = AppConfig.WORLD_X_LIMIT; c.vel.x = -abs(c.vel.x) * 0.45f
-            } else if (c.pos.x < -AppConfig.WORLD_X_LIMIT) {
-                c.pos.x = -AppConfig.WORLD_X_LIMIT; c.vel.x = abs(c.vel.x) * 0.45f
+            if (c.pos.x > worldXLimit) {
+                c.pos.x = worldXLimit; c.vel.x = -abs(c.vel.x) * 0.45f
+            } else if (c.pos.x < -worldXLimit) {
+                c.pos.x = -worldXLimit; c.vel.x = abs(c.vel.x) * 0.45f
             }
-            if (c.pos.y > AppConfig.WORLD_Y_LIMIT) {
-                c.pos.y = AppConfig.WORLD_Y_LIMIT; c.vel.y = -abs(c.vel.y) * 0.4f
+            if (c.pos.y > worldYLimit) {
+                c.pos.y = worldYLimit; c.vel.y = -abs(c.vel.y) * 0.4f
             }
-            if (c.pos.z < AppConfig.WORLD_Z_FAR) {
-                c.pos.z = AppConfig.WORLD_Z_FAR; c.vel.z = abs(c.vel.z) * 0.4f
-            } else if (c.pos.z > AppConfig.WORLD_Z_NEAR) {
-                c.pos.z = AppConfig.WORLD_Z_NEAR; c.vel.z = -abs(c.vel.z) * 0.5f
+            if (c.pos.z < worldZFar) {
+                c.pos.z = worldZFar; c.vel.z = abs(c.vel.z) * 0.4f
+            } else if (c.pos.z > worldZNear) {
+                c.pos.z = worldZNear; c.vel.z = -abs(c.vel.z) * 0.5f
             }
         }
         resolveCollisionsKotlin(cubes, held)
@@ -243,7 +254,7 @@ class PhysicsSolver {
                     val invB = if (bHeld) 0f else 1f
                     val invSum = invA + invB
                     if (invSum > 0f) {
-                        val jImp = -(1f + AppConfig.COLLISION_RESTITUTION) * vn / invSum
+                        val jImp = -(1f + collisionRestitution) * vn / invSum
                         a.vel.x -= nx * jImp * invA
                         a.vel.y -= ny * jImp * invA
                         a.vel.z -= nz * jImp * invA
@@ -255,4 +266,22 @@ class PhysicsSolver {
             }
         }
     }
+
+    companion object {
+        /**
+         * Solver tuned for AR: no gravity and no floor, so a cube stays exactly where it was
+         * placed in the room; stronger damping makes a thrown cube glide briefly and stop.
+         */
+        fun forAr(): PhysicsSolver = PhysicsSolver(
+            gravity = AppConfig.AR_GRAVITY,
+            groundY = AppConfig.AR_GROUND_Y,
+            linearDamping = AppConfig.AR_LINEAR_DAMPING,
+            angularDamping = AppConfig.AR_ANGULAR_DAMPING,
+            worldXLimit = AppConfig.AR_WORLD_LIMIT,
+            worldYLimit = AppConfig.AR_WORLD_LIMIT,
+            worldZNear = AppConfig.AR_WORLD_LIMIT,
+            worldZFar = -AppConfig.AR_WORLD_LIMIT
+        )
+    }
+
 }

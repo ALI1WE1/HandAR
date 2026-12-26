@@ -15,6 +15,10 @@
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="true" />
+    <!-- ARCore: real-world motion tracking and surface detection. -->
+    <uses-feature
+        android:name="android.hardware.camera.ar"
+        android:required="true" />
     <uses-feature
         android:name="android.hardware.camera.autofocus"
         android:required="false" />
@@ -31,6 +35,11 @@
         android:theme="@style/Theme.HandAR"
         tools:ignore="DataExtractionRules">
 
+        <!-- ARCore is required: the whole scene lives in ARCore's world space. -->
+        <meta-data
+            android:name="com.google.ar.core"
+            android:value="required" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
@@ -38,8 +47,8 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.HandAR"
             tools:ignore="LockedOrientationActivity,DiscouragedApi">
-            <!-- Portrait lock keeps the back-camera buffer orientation (and therefore the
-                 hand landmark mapping) deterministic. -->
+            <!-- Portrait lock keeps the ARCore display geometry and the hand landmark
+                 mapping deterministic. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

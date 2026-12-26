@@ -9,6 +9,7 @@ add_library(handar_native SHARED
     jni_bridge.cpp
     handar_mesh.cpp
     handar_physics.cpp
+    handar_yuv.cpp
 )
 
 target_include_directories(handar_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
