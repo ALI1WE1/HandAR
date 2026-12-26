@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HandAR</string>
+
+    <!-- Floating glass panel -->
+    <string name="btn_create">Create Cube</string>
+    <string name="btn_delete">Delete Object</string>
+    <string name="btn_reset">Reset Scene</string>
+    <string name="btn_props">Object Properties</string>
+    <string name="btn_hide_ui">Hide UI</string>
+
+    <!-- Properties panel -->
+    <string name="panel_title">OBJECT PROPERTIES</string>
+    <string name="panel_title_cube">CUBE #%1$d</string>
+    <string name="panel_label_size">Size</string>
+    <string name="panel_label_color">Color</string>
+    <string name="panel_close">Close</string>
+    <string name="panel_hint">Pinch a cube to move it · rotate your hand to spin · both hands to scale · fist 1 s to delete</string>
+
+    <!-- Permission card -->
+    <string name="permission_title">Camera permission required</string>
+    <string name="permission_body">HandAR uses the back camera to track your hands and place 3D objects in the real world. Please allow camera access to continue.</string>
+    <string name="permission_grant">Allow Camera</string>
+    <string name="permission_settings">Open Settings</string>
+</resources>

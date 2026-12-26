@@ -1,0 +1,10 @@
+# Copy this file to signing.properties (same folder) and fill in real values.
+# signing.properties and the keystore are git-ignored: never commit them.
+#
+# Create a keystore with:
+#   keytool -genkeypair -keystore signing/handar-release.jks -alias handar \
+#           -keyalg RSA -keysize 2048 -validity 10000
+storeFile=signing/handar-release.jks
+storePassword=change-me
+keyAlias=handar
+keyPassword=change-me
