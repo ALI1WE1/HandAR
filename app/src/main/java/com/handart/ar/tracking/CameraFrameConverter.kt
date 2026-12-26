@@ -1,14 +1,14 @@
 package com.handart.ar.tracking
 
 import android.graphics.Bitmap
-import android.media.Image
+import androidx.camera.core.ImageProxy
 import com.handart.ar.core.YuvConverter
 import com.handart.ar.nativecore.NativeCore
 import java.nio.ByteBuffer
 
 /**
- * Converts ARCore CPU camera images (YUV_420_888) to an ARGB_8888 [Bitmap] that MediaPipe
- * can consume.
+ * Converts CameraX YUV_420_888 analysis frames to an ARGB_8888 [Bitmap] that MediaPipe can
+ * consume.
  *
  * One Bitmap and one direct output buffer are reused across frames: the MediaPipe task
  * graph copies the bitmap pixels synchronously inside `detectAsync()`, so the bitmap is safe
@@ -21,7 +21,7 @@ class CameraFrameConverter {
     private var width = 0
     private var height = 0
 
-    fun toBitmap(image: Image): Bitmap {
+    fun toBitmap(image: ImageProxy): Bitmap {
         val w = image.width
         val h = image.height
         if (bitmap == null || width != w || height != h) {

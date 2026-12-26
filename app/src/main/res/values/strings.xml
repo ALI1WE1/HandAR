@@ -1,29 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">HandAR</string>
-
-    <!-- Floating glass panel -->
-    <string name="btn_create">Create Cube</string>
-    <string name="btn_delete">Delete Object</string>
-    <string name="btn_reset">Reset Scene</string>
-    <string name="btn_props">Object Properties</string>
-    <string name="btn_hide_ui">Hide UI</string>
-
-    <!-- Properties panel -->
-    <string name="panel_title">OBJECT PROPERTIES</string>
-    <string name="panel_title_cube">CUBE #%1$d</string>
-    <string name="panel_label_size">Size</string>
-    <string name="panel_label_color">Color</string>
-    <string name="panel_close">Close</string>
-    <string name="panel_hint">Pinch to place a cube on a real surface · pinch a cube to move it in the room · rotate your hand to spin · both hands to scale · fist 1 s to delete</string>
+    <string name="app_name">HandTube</string>
 
     <!-- Permission card -->
-    <string name="permission_title">Camera permission required</string>
-    <string name="permission_body">HandAR uses ARCore and the back camera to track your hands and anchor 3D objects in the real world. Please allow camera access to continue.</string>
-    <string name="permission_grant">Allow Camera</string>
-    <string name="permission_settings">Open Settings</string>
+    <string name="permission_title">يلزم إذن الكاميرا</string>
+    <string name="permission_body">تستخدم HandTube الكاميرا الخلفية لتتبّع يدك ورسم الهيكل فوق الصورة. لا يتم إرسال أي صورة أو حفظها.</string>
+    <string name="permission_grant">السماح بالكاميرا</string>
+    <string name="permission_settings">فتح الإعدادات</string>
 
-    <!-- ARCore card -->
-    <string name="arcore_title">ARCore required</string>
-    <string name="arcore_retry">Retry</string>
+    <!-- Overlay hints -->
+    <string name="hint_no_hand">ارفع يدك أمام الكاميرا</string>
+    <string name="hint_window_hidden">النافذة مخفية — افتح كفّيك معاً لإظهارها</string>
+    <string name="hint_controls">قرصة = نقر  ·  قرصة + سحب = تمرير/تحريك  ·  قبضة = تشغيل/إيقاف</string>
 </resources>

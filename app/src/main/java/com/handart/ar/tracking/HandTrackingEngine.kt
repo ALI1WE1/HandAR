@@ -1,9 +1,9 @@
 package com.handart.ar.tracking
 
 import android.content.Context
-import android.media.Image
 import android.os.SystemClock
 import android.util.Log
+import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -12,23 +12,22 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import com.handart.ar.core.AppConfig
-import com.handart.ar.core.HandScreenMapper
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Wraps MediaPipe's HandLandmarker in LIVE_STREAM mode, fed by ARCore camera frames.
+ * Wraps MediaPipe's HandLandmarker in LIVE_STREAM mode, fed by CameraX analysis frames.
  *
- * The GL thread calls [submit] with each ARCore CPU image (`frame.acquireCameraImage()`);
- * the image is converted to RGBA on a worker thread (C++ core on a device) and handed to
- * MediaPipe, which delivers results through [handleResult]. Results are published as an
- * immutable [HandFrame] for the render thread, with every landmark already mapped to screen
- * coordinates (see [HandScreenMapper]) so the HUD cursor and the gesture rays line up with
- * the real finger.
+ * The analysis thread calls [submit] with each YUV frame; the frame is converted to RGBA on
+ * a worker thread (C++ core on a device) and handed to MediaPipe, which delivers results
+ * through [handleResult]. Results are published as an immutable [HandFrame] with landmarks
+ * in normalized **upright image** coordinates; mapping to the screen (and smoothing) happens
+ * at display refresh rate in `HandSmoother`, so the skeleton never runs at the 30 Hz
+ * inference cadence.
  *
- * The engine never blocks the GL thread: frames are dropped while a submission is in
- * flight or when the adaptive rate limiter says it is too early.
+ * The engine never blocks the camera pipeline: frames are dropped while a submission is in
+ * flight or when the rate limiter says it is too early.
  */
 class HandTrackingEngine(
     context: Context,
@@ -56,11 +55,11 @@ class HandTrackingEngine(
     var isReady: Boolean = false
         private set
 
-    /** Latest tracking result, consumed by the render thread. */
+    /** Latest tracking result, consumed by the UI thread. */
     @Volatile
     var latestFrame: HandFrame? = null
 
-    /** Minimum interval between two inference calls (adaptive, see ArRenderer). */
+    /** Minimum interval between two inference calls. */
     @Volatile
     var minIntervalMs: Long = (1000L / AppConfig.ANALYSIS_FPS_NORMAL)
 
@@ -76,15 +75,10 @@ class HandTrackingEngine(
     var usingGpu: Boolean = false
         private set
 
-    // Screen mapping for the landmarks: raw-image-normalized -> view-normalized.
+    /** Aspect (width / height) of the upright image the landmarks are detected in. */
     @Volatile
-    private var screenAffine: FloatArray? = null
-
-    @Volatile
-    private var rotationDegrees: Int = 0
-
-    @Volatile
-    private var imageAspect: Float = 0.75f
+    var imageAspect: Float = 0.75f
+        private set
 
     private val lock = Any()
     private var lastSubmitMs = 0L
@@ -144,22 +138,11 @@ class HandTrackingEngine(
     }
 
     /**
-     * Installs the mapping used to project landmarks onto the screen. [affine] maps raw
-     * (unrotated) image-normalized coordinates to view-normalized coordinates:
-     * `u = a0 + a1*x + a2*y`, `v = a3 + a4*x + a5*y`. [rotationDegrees] is the clockwise
-     * rotation MediaPipe must apply to the raw image to make it upright. The upright image
-     * aspect is derived from the submitted image dimensions (see [submit]).
+     * Called on the CameraX analysis thread. Takes ownership of [image] and always closes it:
+     * throttled / dropped frames are closed immediately, accepted ones after the worker has
+     * converted them.
      */
-    fun setScreenMapping(affine: FloatArray, rotationDegrees: Int) {
-        screenAffine = affine.copyOf()
-        this.rotationDegrees = rotationDegrees
-    }
-
-    /**
-     * Called on the GL thread with an ARCore CPU image. Takes ownership of [image] and
-     * always closes it. Throttled / dropped frames are closed immediately.
-     */
-    fun submit(image: Image) {
+    fun submit(image: ImageProxy) {
         val active = landmarker
         if (active == null || closed) {
             image.close()
@@ -175,11 +158,20 @@ class HandTrackingEngine(
             return
         }
         lastSubmitMs = now
-        val rotation = rotationDegrees
-        imageAspect = HandScreenMapper.uprightAspect(image.width, image.height, rotation)
+        val rotation = image.imageInfo.rotationDegrees
+        val rawW = image.width
+        val rawH = image.height
+        // MediaPipe returns landmarks in the upright (rotated) image, so its aspect is swapped
+        // for 90/270 degree rotations.
+        val uprightAspect = if (rotation == 90 || rotation == 270) {
+            rawH.toFloat() / rawW.toFloat()
+        } else {
+            rawW.toFloat() / rawH.toFloat()
+        }
         val task = Runnable {
             try {
                 val bitmap = converter.toBitmap(image)
+                imageAspect = uprightAspect
                 val options = ImageProcessingOptions.builder()
                     .setRotationDegrees(rotation)
                     .build()
@@ -202,7 +194,7 @@ class HandTrackingEngine(
         try {
             worker.execute(task)
         } catch (t: Throwable) {
-            // Executor already shut down: release the ARCore image buffer.
+            // Executor already shut down: release the camera buffer.
             image.close()
             inFlight.set(false)
         }
@@ -214,30 +206,16 @@ class HandTrackingEngine(
         val handednessLists = result.handedness()
         val hands = ArrayList<HandObservation>(landmarkLists.size)
         val usedSlots = BooleanArray(2)
-        val affine = screenAffine
-        val rotation = rotationDegrees
-        val tmp = FloatArray(2)
 
         for (i in landmarkLists.indices) {
             val lms = landmarkLists[i]
             if (lms.size < HandLandmark.COUNT) continue
             val arr = FloatArray(HandLandmark.COUNT * 3)
-            val screen = FloatArray(HandLandmark.COUNT * 2)
             for (j in 0 until HandLandmark.COUNT) {
                 val p = lms[j]
-                val x = p.x()
-                val y = p.y()
-                arr[j * 3] = x
-                arr[j * 3 + 1] = y
+                arr[j * 3] = p.x()
+                arr[j * 3 + 1] = p.y()
                 arr[j * 3 + 2] = p.z()
-                if (affine != null) {
-                    HandScreenMapper.map(x, y, rotation, affine, tmp)
-                    screen[j * 2] = tmp[0]
-                    screen[j * 2 + 1] = tmp[1]
-                } else {
-                    screen[j * 2] = x
-                    screen[j * 2 + 1] = y
-                }
             }
             val category = handednessLists.getOrNull(i)?.firstOrNull()
             val label = category?.categoryName() ?: "Unknown"
@@ -248,7 +226,7 @@ class HandTrackingEngine(
             if (usedSlots[slot]) continue
             usedSlots[slot] = true
 
-            hands.add(HandObservation(slot, arr, label, score, screen))
+            hands.add(HandObservation(slot, arr, label, score))
         }
 
         resultsReceived++
